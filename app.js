@@ -1,8 +1,10 @@
 /* ============================================================================
-   FRONTEND UI & INTERACTION MODULE — BCA Year-End Celebration 2026
+   FRONTEND UI, QR SVG ENGINE & INTERACTION MODULE — BCA Celebration 2026
    ============================================================================ */
 
 let isAdminUnlocked = false;
+let logoTapCount = 0;
+let logoTapTimer = null;
 
 function escapeHtml(str) {
   return String(str || "")
@@ -11,6 +13,200 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+/* Built-in Zero-Dependency QR Code SVG Generator (ISO/IEC 18004 Byte Mode, EC-L) */
+const QrSvgEngine = (() => {
+  const GF_EXP = new Uint8Array(512);
+  const GF_LOG = new Uint8Array(256);
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    GF_EXP[i] = x;
+    GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+
+  function gfMul(a, b) {
+    return a === 0 || b === 0 ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+  }
+
+  function rsGeneratorPoly(ecCount) {
+    let poly = [1];
+    for (let i = 0; i < ecCount; i++) {
+      const next = new Array(poly.length + 1).fill(0);
+      const factor = GF_EXP[i];
+      for (let j = 0; j < poly.length; j++) {
+        next[j] ^= poly[j];
+        next[j + 1] ^= gfMul(poly[j], factor);
+      }
+      poly = next;
+    }
+    return poly;
+  }
+
+  function rsRemainder(dataBytes, ecCount) {
+    const gen = rsGeneratorPoly(ecCount);
+    const res = new Uint8Array(dataBytes.length + ecCount);
+    res.set(dataBytes);
+    for (let i = 0; i < dataBytes.length; i++) {
+      const coef = res[i];
+      if (coef !== 0) {
+        for (let j = 0; j < gen.length; j++) {
+          res[i + j] ^= gfMul(gen[j], coef);
+        }
+      }
+    }
+    return res.slice(dataBytes.length);
+  }
+
+  const VERSIONS = [
+    null,
+    { size: 21, dataCw: 19, ecCw: 7, align: [] },
+    { size: 25, dataCw: 34, ecCw: 10, align: [6, 18] },
+    { size: 29, dataCw: 55, ecCw: 15, align: [6, 22] },
+    { size: 33, dataCw: 80, ecCw: 20, align: [6, 26] },
+    { size: 37, dataCw: 108, ecCw: 26, align: [6, 30] }
+  ];
+
+  function renderSvg(text, pxSize = 230) {
+    const bytes = new TextEncoder().encode(text);
+    let ver = 1;
+    while (ver < VERSIONS.length && bytes.length > VERSIONS[ver].dataCw - 2) ver++;
+    if (ver >= VERSIONS.length) ver = VERSIONS.length - 1;
+
+    const cfg = VERSIONS[ver];
+    const size = cfg.size;
+    const maxBytes = Math.min(bytes.length, cfg.dataCw - 2);
+
+    const bits = [];
+    const pushBits = (val, len) => {
+      for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
+    };
+
+    pushBits(0b0100, 4);
+    pushBits(maxBytes, 8);
+    for (let i = 0; i < maxBytes; i++) pushBits(bytes[i], 8);
+    pushBits(0, Math.min(4, cfg.dataCw * 8 - bits.length));
+    while (bits.length % 8 !== 0) bits.push(0);
+
+    const dataCw = new Uint8Array(cfg.dataCw);
+    for (let i = 0; i < bits.length / 8; i++) {
+      let b = 0;
+      for (let j = 0; j < 8; j++) b = (b << 1) | bits[i * 8 + j];
+      dataCw[i] = b;
+    }
+    const pads = [0xec, 0x11];
+    for (let i = bits.length / 8, p = 0; i < cfg.dataCw; i++, p++) {
+      dataCw[i] = pads[p % 2];
+    }
+
+    const ecCw = rsRemainder(dataCw, cfg.ecCw);
+    const fullCw = new Uint8Array(cfg.dataCw + cfg.ecCw);
+    fullCw.set(dataCw);
+    fullCw.set(ecCw, cfg.dataCw);
+
+    const modules = Array.from({ length: size }, () => new Int8Array(size));
+    const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+
+    const setFunc = (r, c, dark) => {
+      if (r >= 0 && r < size && c >= 0 && c < size) {
+        modules[r][c] = dark ? 1 : 0;
+        isFunc[r][c] = 1;
+      }
+    };
+
+    const drawFinder = (top, left) => {
+      for (let r = -1; r <= 7; r++) {
+        for (let c = -1; c <= 7; c++) {
+          const inOuter = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+          const inInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+          const onBorder = r === 0 || r === 6 || c === 0 || c === 6;
+          setFunc(top + r, left + c, inOuter && (inInner || onBorder));
+        }
+      }
+    };
+
+    drawFinder(0, 0);
+    drawFinder(0, size - 7);
+    drawFinder(size - 7, 0);
+
+    if (cfg.align.length > 0) {
+      const c = cfg.align[1];
+      for (let dr = -2; dr <= 2; dr++) {
+        for (let dc = -2; dc <= 2; dc++) {
+          const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+          setFunc(c + dr, c + dc, dark);
+        }
+      }
+    }
+
+    for (let i = 8; i < size - 8; i++) {
+      setFunc(6, i, i % 2 === 0);
+      setFunc(i, 6, i % 2 === 0);
+    }
+
+    for (let i = 0; i < 9; i++) {
+      if (i !== 6) {
+        setFunc(8, i, 0);
+        setFunc(i, 8, 0);
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      setFunc(8, size - 1 - i, 0);
+      setFunc(size - 1 - i, 8, 0);
+    }
+    setFunc(size - 8, 8, 1);
+
+    let bitIdx = 0;
+    const totalBits = fullCw.length * 8;
+    let upward = true;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let step = 0; step < size; step++) {
+        const r = upward ? size - 1 - step : step;
+        for (let dx = 0; dx < 2; dx++) {
+          const c = right - dx;
+          if (!isFunc[r][c]) {
+            let bit = 0;
+            if (bitIdx < totalBits) {
+              bit = (fullCw[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1;
+              bitIdx++;
+            }
+            if ((r + c) % 2 === 0) bit ^= 1;
+            modules[r][c] = bit;
+          }
+        }
+      }
+      upward = !upward;
+    }
+
+    const fmt = 0x77c4;
+    for (let i = 0; i < 15; i++) {
+      const bit = (fmt >>> i) & 1;
+      if (i < 6) setFunc(8, i, bit);
+      else if (i < 8) setFunc(8, i + 1, bit);
+      else setFunc(8, size - 15 + i, bit);
+
+      if (i < 8) setFunc(size - 1 - i, 8, bit);
+      else if (i < 9) setFunc(15 - i, 8, bit);
+      else setFunc(14 - i, 8, bit);
+    }
+
+    let rects = "";
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (modules[r][c] === 1) {
+          rects += `<rect x="${c + 2}" y="${r + 2}" width="1" height="1"/>`;
+        }
+      }
+    }
+    const vb = size + 4;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vb} ${vb}" width="${pxSize}" height="${pxSize}" shape-rendering="crispEdges"><rect width="${vb}" height="${vb}" fill="#ffffff"/><g fill="#04091a">${rects}</g></svg>`;
+  }
+
+  return { renderSvg };
+})();
 
 function buildEmbedMedia(rawUrl) {
   const url = String(rawUrl || "").trim();
@@ -41,6 +237,35 @@ function loadVoterProfile() {
   const u = localStorage.getItem("bca_2026_vunit");
   if (n) document.getElementById("voter-name").value = n;
   if (u) document.getElementById("voter-unit").value = u;
+}
+
+function revealAdminDoor() {
+  const navAdmin = document.getElementById("nav-admin");
+  if (navAdmin) navAdmin.style.display = "inline-block";
+  switchView("admin");
+}
+
+function setupSecretAdminTrigger() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("admin") === "1" || params.get("panitia") === "1") {
+    revealAdminDoor();
+  }
+
+  const logo = document.getElementById("secret-logo-trigger");
+  if (logo) {
+    logo.addEventListener("click", () => {
+      logoTapCount++;
+      clearTimeout(logoTapTimer);
+      if (logoTapCount >= 3) {
+        logoTapCount = 0;
+        revealAdminDoor();
+      } else {
+        logoTapTimer = setTimeout(() => {
+          logoTapCount = 0;
+        }, 900);
+      }
+    });
+  }
 }
 
 function switchView(view) {
@@ -91,13 +316,13 @@ function updateSyncLabels(isConnected) {
   const qcLabel = document.getElementById("qc-sync-label");
   const adminStatus = document.getElementById("firebase-conn-status");
   if (isConnected) {
-    qcLabel.innerHTML = "🟢 Secure Cloud Sync Aktif (Server Terlindungi)";
+    qcLabel.innerHTML = "🟢 Live Cloud Sync Aktif (Server Terlindungi)";
     qcLabel.style.color = "#4ade80";
-    if (adminStatus) adminStatus.innerText = "✅ Terhubung ke Secure Backend Server (/api/vote)";
+    if (adminStatus) adminStatus.innerText = "✅ Terhubung ke Secure Server (/api/vote)";
   } else {
     qcLabel.innerHTML = "🟡 Menghubungkan ke Server...";
     qcLabel.style.color = "#f5b841";
-    if (adminStatus) adminStatus.innerText = "⚠️ Pastikan NPOINT_URL sudah diisi di Vercel Environment Variables.";
+    if (adminStatus) adminStatus.innerText = "⚠️ Pastikan NPOINT_URL sudah diatur di Vercel Environment Variables.";
   }
 }
 
@@ -249,10 +474,7 @@ function renderQuickCount() {
 }
 
 async function handleSimulateVote() {
-  if (!isAdminUnlocked) {
-    alert("Buka Dashboard Admin terlebih dahulu untuk menjalankan simulasi.");
-    return;
-  }
+  if (!isAdminUnlocked) return;
   const logMsg = await simulateVoteInBackend();
   if (!logMsg) return;
   spawnLiveToast(logMsg);
@@ -262,8 +484,8 @@ async function handleSimulateVote() {
 
 function openQrModal() {
   const finalUrl = window.location.origin + window.location.pathname;
-  document.getElementById("qr-code-img").src =
-    `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=6&data=${encodeURIComponent(finalUrl)}`;
+  const container = document.getElementById("qr-code-container");
+  container.innerHTML = QrSvgEngine.renderSvg(finalUrl, 230);
   document.getElementById("qr-url-text").innerText = finalUrl;
   document.getElementById("qr-modal").style.display = "flex";
 }
@@ -330,21 +552,32 @@ function startWinnerReveal() {
 
 async function verifyAdminPin() {
   const val = document.getElementById("admin-pin-input").value.trim();
-  const valid = await verifyPinOnServer(val);
-  if (valid) {
+  const res = await verifyPinOnServer(val);
+  if (res.ok) {
     isAdminUnlocked = true;
+    document.getElementById("admin-pin-input").value = "";
     document.getElementById("admin-login-box").style.display = "none";
     document.getElementById("admin-dashboard").style.display = "block";
-    const dbInput = document.getElementById("firebase-url-input");
-    if (dbInput) {
-      dbInput.value = "Terkunci Aman di Server Vercel";
-      dbInput.disabled = true;
-    }
+    document.getElementById("btn-sim-vote").style.display = "inline-flex";
+    document.getElementById("btn-toggle-voting").innerText =
+      appState.status === "OPEN" ? "Status Voting: BUKA (Klik untuk Tutup)" : "Status Voting: DITUTUP (Klik untuk Buka)";
     updateSyncLabels(true);
     renderAdminCandidates();
+  } else if (res.reason === "LOCKED_TEMP") {
+    alert("Terlalu banyak percobaan salah! Tunggu 1 menit sebelum mencoba kembali.");
   } else {
-    alert("PIN salah! Pastikan memasukkan ADMIN_PIN yang diatur di Vercel.");
+    alert("PIN salah! Masukkan ADMIN_PIN rahasia panitia.");
   }
+}
+
+function lockAdminSession() {
+  isAdminUnlocked = false;
+  sessionAdminPin = "";
+  document.getElementById("admin-dashboard").style.display = "none";
+  document.getElementById("admin-login-box").style.display = "block";
+  document.getElementById("btn-sim-vote").style.display = "none";
+  document.getElementById("nav-admin").style.display = "none";
+  switchView("vote");
 }
 
 async function handleConnectFirebase() {
@@ -413,14 +646,14 @@ function renderAdminCandidates() {
 }
 
 async function handleResetVotes() {
-  if (!confirm("Reset semua perolehan suara menjadi 0 dan buka kunci voting?")) return;
+  if (!confirm("Bersihkan semua suara uji coba menjadi 0 dan buka kunci voting?")) return;
   appState.candidates.forEach(c => (c.votes = 0));
   appState.voters = {};
   appState.recentLogs = [];
   localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
   await pushToCloud();
   renderAll();
-  alert("Semua suara berhasil di-reset ke 0!");
+  alert("Seluruh suara dan riwayat uji coba berhasil dibersihkan ke 0!");
 }
 
 function exportCsv() {
@@ -479,6 +712,7 @@ function fireConfetti() {
 
 async function bootstrapApp() {
   loadVoterProfile();
+  setupSecretAdminTrigger();
   const connected = await pullFromCloud();
   updateSyncLabels(connected);
 
@@ -501,6 +735,7 @@ async function bootstrapApp() {
       checkNewLiveToast();
       renderQuickCount();
       updateVoteCountsOnly();
+      renderVotingCards();
     }
   }, 2500);
 }
