@@ -230,6 +230,7 @@ function buildEmbedMedia(rawUrl) {
 function saveVoterProfile() {
   localStorage.setItem("bca_2026_vname", document.getElementById("voter-name").value);
   localStorage.setItem("bca_2026_vunit", document.getElementById("voter-unit").value);
+  renderVotingCards();
 }
 
 function loadVoterProfile() {
@@ -351,12 +352,19 @@ function renderVotingCards() {
     "";
   const badge = document.getElementById("voter-status-badge");
 
+  const voterNameVal = (document.getElementById("voter-name")?.value || "").trim();
+  const voterUnitVal = (document.getElementById("voter-unit")?.value || "").trim();
+  const isIdentityReady = voterNameVal.length > 0 && voterUnitVal.length > 0;
+
   if (appState.status === "CLOSED") {
     badge.className = "vote-status-badge locked";
     badge.innerText = "🔒 Voting Ditutup Panitia";
   } else if (myVotedId) {
     badge.className = "vote-status-badge locked";
     badge.innerText = "✅ Suara Kamu Sudah Masuk!";
+  } else if (!isIdentityReady) {
+    badge.className = "vote-status-badge locked";
+    badge.innerText = "⚠️ Isi Nama & Unit Kerja Dulu";
   } else {
     badge.className = "vote-status-badge";
     badge.innerText = "✅ Hak Suara: Tersedia (1x)";
@@ -380,6 +388,8 @@ function renderVotingCards() {
         btnHtml = `<button class="btn-shimmer btn-gold" disabled>⭐ Pilihan Kamu</button>`;
       } else if (myVotedId || appState.status === "CLOSED") {
         btnHtml = `<button class="btn-shimmer btn-ghost" disabled>Terkunci</button>`;
+      } else if (!isIdentityReady) {
+        btnHtml = `<button class="btn-shimmer btn-ghost" disabled title="Wajib isi Nama Lengkap dan Divisi / Unit Kerja terlebih dahulu">🔒 Isi Nama &amp; Unit Dulu</button>`;
       } else {
         btnHtml = `<button class="btn-shimmer btn-primary" onclick="castVote('${c.id}')">🗳️ Vote Video Ini</button>`;
       }
@@ -431,10 +441,15 @@ async function castVote(candidateId) {
   }
 
   const name = document.getElementById("voter-name").value.trim();
-  const unit = document.getElementById("voter-unit").value.trim() || "-";
+  const unit = document.getElementById("voter-unit").value.trim();
   if (!name) {
     alert("Harap isi Nama Lengkap kamu terlebih dahulu sebelum memilih video!");
     document.getElementById("voter-name").focus();
+    return;
+  }
+  if (!unit) {
+    alert("Harap isi Divisi / Unit Kerja kamu terlebih dahulu sebelum memilih video!");
+    document.getElementById("voter-unit").focus();
     return;
   }
 
@@ -448,6 +463,8 @@ async function castVote(candidateId) {
     renderAll();
     if (result.reason === "ALREADY_VOTED") {
       alert("Suara dari perangkat ini sudah tercatat sebelumnya.");
+    } else if (result.reason === "MISSING_IDENTITY") {
+      alert("Nama Lengkap dan Divisi / Unit Kerja wajib diisi terlebih dahulu.");
     } else {
       alert("Gagal mengirim suara ke server. Coba beberapa detik lagi.");
     }
