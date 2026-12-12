@@ -16,59 +16,70 @@ const DEFAULT_CANDIDATES = [
 ];
 
 const failedPinAttempts = new Map();
+const memorySessions = new Map();
+let lastSessionPersistTs = 0;
+
+function normalizeNpointUrl(raw) {
+  let url = String(raw || "").trim().replace(/\/+\$/, "");
+  if (!url) return "";
+  // Otomatis ubah jika yang ditempel adalah link halaman web npoint.io/docs/ID
+  const docsMatch = url.match(/npoint\.io\/docs\/([a-zA-Z0-9_-]+)/);
+  if (docsMatch && docsMatch[1]) {
+    return `https://api.npoint.io/${docsMatch[1]}`;
+  }
+  return url;
+}
 
 function createInitialState() {
   return {
     status: "OPEN",
     candidates: DEFAULT_CANDIDATES,
     voters: {},
-    recentLogs: []
+    recentLogs: [],
+    activeSessions: {}
   };
 }
 
-module.exports = async function handler(req, res) {
-  const dbUrl = (process.env.NPOINT_URL || "").trim().replace(/\/+$/, "");
-  const adminPin = (process.env.ADMIN_PIN || "2026").trim();
+function pruneAndMergeSessions(persistedSessions, currentSid, now) {
+  const TTL_MS = 25000; // Sesi dianggap offline jika tidak aktif > 25 detik
+  const merged = {};
 
-  if (!dbUrl) {
-    return res.status(500).json({ ok: false, error: "NPOINT_URL belum diatur di Vercel" });
+  if (persistedSessions && typeof persistedSessions === "object") {
+    for (const [sid, ts] of Object.entries(persistedSessions)) {
+      if (now - Number(ts) <= TTL_MS) {
+        merged[sid] = Number(ts);
+      }
+    }
   }
 
+  for (const [sid, ts] of memorySessions.entries()) {
+    if (now - ts <= TTL_MS) {
+      merged[sid] = Math.max(merged[sid] || 0, ts);
+    } else {
+      memorySessions.delete(sid);
+    }
+  }
+
+  if (currentSid) {
+    const cleanSid = String(currentSid).slice(0, 64);
+    memorySessions.set(cleanSid, now);
+    merged[cleanSid] = now;
+  }
+
+  return merged;
+}
+
+module.exports = async function handler(req, res) {
+  const dbUrl = normalizeNpointUrl(process.env.NPOINT_URL);
+  const adminPin = String(process.env.ADMIN_PIN || "2026").trim();
   const clientIp = String(req.headers["x-forwarded-for"] || "unknown").split(",")[0].trim();
 
   try {
-    if (req.method === "GET") {
-      const dbRes = await fetch(`${dbUrl}?t=${Date.now()}`);
-      if (!dbRes.ok) {
-        return res.status(502).json({ ok: false, error: "Gagal membaca database" });
-      }
-      const data = await dbRes.json();
-
-      if (!data || !Array.isArray(data.candidates)) {
-        const initState = createInitialState();
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(initState)
-        });
-        return res.status(200).json({ ok: true, state: initState });
-      }
-
-      return res.status(200).json({
-        ok: true,
-        state: {
-          status: data.status || "OPEN",
-          candidates: data.candidates,
-          voters: data.voters || {},
-          recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : []
-        }
-      });
-    }
-
     if (req.method === "POST") {
       const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
       const { action, pin, payload } = body;
 
+      // 1. Verifikasi PIN dilakukan lebih dulu sebelum cek database
       if (action === "verify_pin") {
         const record = failedPinAttempts.get(clientIp) || { count: 0, lockUntil: 0 };
         if (Date.now() < record.lockUntil) {
@@ -79,7 +90,7 @@ module.exports = async function handler(req, res) {
           return res.status(200).json({ ok: true });
         }
         record.count += 1;
-        if (record.count >= 4) {
+        if (record.count >= 5) {
           record.lockUntil = Date.now() + 60 * 1000;
           record.count = 0;
         }
@@ -87,14 +98,23 @@ module.exports = async function handler(req, res) {
         return res.status(401).json({ ok: false, reason: "INVALID_PIN" });
       }
 
+      if (!dbUrl) {
+        return res.status(500).json({ ok: false, reason: "MISSING_NPOINT_URL", error: "NPOINT_URL belum diatur di Vercel" });
+      }
+
       const dbRes = await fetch(`${dbUrl}?t=${Date.now()}`);
-      const rawData = dbRes.ok ? await dbRes.json() : null;
+      if (!dbRes.ok) {
+        return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: `npoint.io merespons HTTP ${dbRes.status}` });
+      }
+      const rawData = await dbRes.json();
+      const now = Date.now();
       const state = rawData && Array.isArray(rawData.candidates)
         ? {
             status: rawData.status || "OPEN",
             candidates: rawData.candidates,
             voters: rawData.voters || {},
-            recentLogs: Array.isArray(rawData.recentLogs) ? rawData.recentLogs : []
+            recentLogs: Array.isArray(rawData.recentLogs) ? rawData.recentLogs : [],
+            activeSessions: pruneAndMergeSessions(rawData.activeSessions, null, now)
           }
         : createInitialState();
 
@@ -124,11 +144,11 @@ module.exports = async function handler(req, res) {
           name: String(name || "Peserta").slice(0, 60),
           unit: String(unit || "-").slice(0, 40),
           candidateId,
-          ts: Date.now()
+          ts: now
         };
 
         const logMsg = `${state.voters[devId].name} (${state.voters[devId].unit}) memilih "${target.title}"`;
-        const logEntry = { id: "LOG_" + Date.now(), text: logMsg };
+        const logEntry = { id: "LOG_" + now, text: logMsg };
         state.recentLogs = [logEntry, ...state.recentLogs].slice(0, 15);
 
         await fetch(dbUrl, {
@@ -137,27 +157,94 @@ module.exports = async function handler(req, res) {
           body: JSON.stringify(state)
         });
 
-        return res.status(200).json({ ok: true, state, logMsg });
+        return res.status(200).json({
+          ok: true,
+          state,
+          logMsg,
+          onlineCount: Math.max(1, Object.keys(state.activeSessions || {}).length)
+        });
       }
 
       if (action === "admin_sync") {
         if (String(pin || "").trim() !== adminPin) {
-          return res.status(401).json({ ok: false, reason: "UNAUTHORIZED" });
+          return res.status(401).json({ ok: false, reason: "INVALID_PIN" });
         }
         const nextState = payload && payload.state ? payload.state : state;
+        nextState.activeSessions = state.activeSessions || {};
         await fetch(dbUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(nextState)
         });
-        return res.status(200).json({ ok: true, state: nextState });
+        return res.status(200).json({
+          ok: true,
+          state: nextState,
+          onlineCount: Math.max(1, Object.keys(nextState.activeSessions).length)
+        });
       }
 
       return res.status(400).json({ ok: false, reason: "UNKNOWN_ACTION" });
     }
 
+    if (req.method === "GET") {
+      if (!dbUrl) {
+        return res.status(500).json({ ok: false, reason: "MISSING_NPOINT_URL", error: "NPOINT_URL belum diatur di Vercel" });
+      }
+
+      const sid = (req.query && req.query.sid) || "";
+      const now = Date.now();
+      const dbRes = await fetch(`${dbUrl}?t=${now}`);
+      if (!dbRes.ok) {
+        return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: `npoint.io merespons HTTP ${dbRes.status}` });
+      }
+
+      const data = await dbRes.json();
+      if (!data || !Array.isArray(data.candidates)) {
+        const initState = createInitialState();
+        initState.activeSessions = pruneAndMergeSessions({}, sid, now);
+        await fetch(dbUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(initState)
+        });
+        return res.status(200).json({
+          ok: true,
+          state: initState,
+          onlineCount: Math.max(1, Object.keys(initState.activeSessions).length)
+        });
+      }
+
+      const prevSessions = data.activeSessions || {};
+      const mergedSessions = pruneAndMergeSessions(prevSessions, sid, now);
+      const isNewSession = sid && !prevSessions[sid];
+      const shouldPersist = isNewSession || (now - lastSessionPersistTs > 9000);
+
+      const cleanState = {
+        status: data.status || "OPEN",
+        candidates: data.candidates,
+        voters: data.voters || {},
+        recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : [],
+        activeSessions: mergedSessions
+      };
+
+      if (shouldPersist) {
+        lastSessionPersistTs = now;
+        await fetch(dbUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(cleanState)
+        }).catch(() => {});
+      }
+
+      return res.status(200).json({
+        ok: true,
+        state: cleanState,
+        onlineCount: Math.max(1, Object.keys(mergedSessions).length)
+      });
+    }
+
     return res.status(405).json({ ok: false, error: "Method Not Allowed" });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: "Internal Server Error" });
+    return res.status(500).json({ ok: false, reason: "SERVER_EXCEPTION", error: err.message || "Internal Server Error" });
   }
 };
