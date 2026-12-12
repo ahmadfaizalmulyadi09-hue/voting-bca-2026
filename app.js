@@ -306,23 +306,33 @@ function spawnLiveToast(text) {
   }, 4200);
 }
 
-function updateRandomOnlineCounter() {
-  const base = Math.max(12, Object.keys(appState.voters || {}).length + 14);
-  const jitter = Math.floor(Math.random() * 5) - 2;
-  document.getElementById("live-traffic-text").innerText = `LIVE TRAFFIC: ${base + jitter} ONLINE`;
+function updateRealtimeOnlineCounter(isConnected) {
+  const label = document.getElementById("live-traffic-text");
+  if (!label) return;
+  if (isConnected) {
+    const count = Math.max(1, Number(liveOnlineCount) || 1);
+    label.innerText = `LIVE TRAFFIC: ${count} ONLINE`;
+  } else {
+    label.innerText = "LIVE TRAFFIC: OFFLINE";
+  }
 }
 
 function updateSyncLabels(isConnected) {
   const qcLabel = document.getElementById("qc-sync-label");
   const adminStatus = document.getElementById("firebase-conn-status");
+  updateRealtimeOnlineCounter(isConnected);
+
   if (isConnected) {
     qcLabel.innerHTML = "🟢 Live Cloud Sync Aktif (Server Terlindungi)";
     qcLabel.style.color = "#4ade80";
     if (adminStatus) adminStatus.innerText = "✅ Terhubung ke Secure Server (/api/vote)";
   } else {
-    qcLabel.innerHTML = "🟡 Menghubungkan ke Server...";
+    const errInfo = lastServerError ? ` (${escapeHtml(lastServerError)})` : "";
+    qcLabel.innerHTML = `🟡 Menghubungkan ke Server...${errInfo}`;
     qcLabel.style.color = "#f5b841";
-    if (adminStatus) adminStatus.innerText = "⚠️ Pastikan NPOINT_URL sudah diatur di Vercel Environment Variables.";
+    if (adminStatus) {
+      adminStatus.innerText = `⚠️ Server belum terhubung${errInfo}. Pastikan NPOINT_URL di Vercel sudah benar lalu Redeploy.`;
+    }
   }
 }
 
@@ -350,6 +360,16 @@ function renderVotingCards() {
   } else {
     badge.className = "vote-status-badge";
     badge.innerText = "✅ Hak Suara: Tersedia (1x)";
+  }
+
+  if (!appState.candidates || appState.candidates.length === 0) {
+    grid.innerHTML = `
+      <div class="admin-card" style="grid-column: 1 / -1; text-align: center; padding: 32px;">
+        <h3 style="margin-bottom: 8px;">⏳ Memuat Daftar Video Peserta...</h3>
+        <p style="color: #94a3b8; font-size: 13px;">Pastikan koneksi database server aktif atau tambahkan video melalui Panel Admin.</p>
+      </div>
+    `;
+    return;
   }
 
   grid.innerHTML = appState.candidates
@@ -387,7 +407,7 @@ function renderVotingCards() {
 }
 
 function updateVoteCountsOnly() {
-  appState.candidates.forEach(c => {
+  (appState.candidates || []).forEach(c => {
     const el = document.getElementById("card-votes-" + c.id);
     if (el) el.innerText = `🔥 ${c.votes || 0} Suara`;
   });
@@ -428,6 +448,8 @@ async function castVote(candidateId) {
     renderAll();
     if (result.reason === "ALREADY_VOTED") {
       alert("Suara dari perangkat ini sudah tercatat sebelumnya.");
+    } else {
+      alert("Gagal mengirim suara ke server. Coba beberapa detik lagi.");
     }
     return;
   }
@@ -438,11 +460,21 @@ async function castVote(candidateId) {
 }
 
 function renderQuickCount() {
-  const sorted = [...appState.candidates].sort((a, b) => (b.votes || 0) - (a.votes || 0));
+  const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
+  const sorted = [...candidates].sort((a, b) => (b.votes || 0) - (a.votes || 0));
   const totalVotes = sorted.reduce((acc, item) => acc + (Number(item.votes) || 0), 0);
   document.getElementById("qc-total-votes").innerText = totalVotes;
 
   const list = document.getElementById("leaderboard-list");
+  if (sorted.length === 0) {
+    list.innerHTML = `
+      <div class="admin-card" style="text-align: center; padding: 28px; color: #94a3b8;">
+        Belum ada data video yang dimuat dari server.
+      </div>
+    `;
+    return;
+  }
+
   list.innerHTML = sorted
     .map((c, idx) => {
       const v = Number(c.votes) || 0;
@@ -503,6 +535,18 @@ function toggleFullscreen() {
 }
 
 function startWinnerReveal() {
+  const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
+  if (candidates.length === 0) {
+    alert("Belum ada video peserta yang dimuat dari server! Pastikan server sudah terhubung (status hijau) sebelum membuka Reveal Pemenang.");
+    return;
+  }
+
+  const totalVotes = candidates.reduce((acc, item) => acc + (Number(item.votes) || 0), 0);
+  if (totalVotes <= 0) {
+    alert("Belum ada suara yang masuk (Total: 0 Suara)! Minimal harus ada 1 suara masuk sebelum mengumumkan pemenang.");
+    return;
+  }
+
   const modal = document.getElementById("reveal-modal");
   const stage = document.getElementById("reveal-stage");
   modal.style.display = "flex";
@@ -521,7 +565,9 @@ function startWinnerReveal() {
     } else {
       clearInterval(timer);
       fireConfetti();
-      const sorted = [...appState.candidates].sort((a, b) => (b.votes || 0) - (a.votes || 0));
+      const sorted = [...candidates]
+        .filter(c => (Number(c.votes) || 0) > 0)
+        .sort((a, b) => (Number(b.votes) || 0) - (Number(a.votes) || 0));
       const top3 = sorted.slice(0, 3);
       const medals = ["🥇 JUARA 1", "🥈 JUARA 2", "🥉 JUARA 3"];
 
@@ -552,6 +598,11 @@ function startWinnerReveal() {
 
 async function verifyAdminPin() {
   const val = document.getElementById("admin-pin-input").value.trim();
+  if (!val) {
+    alert("Masukkan PIN rahasia panitia terlebih dahulu.");
+    return;
+  }
+
   const res = await verifyPinOnServer(val);
   if (res.ok) {
     isAdminUnlocked = true;
@@ -561,12 +612,17 @@ async function verifyAdminPin() {
     document.getElementById("btn-sim-vote").style.display = "inline-flex";
     document.getElementById("btn-toggle-voting").innerText =
       appState.status === "OPEN" ? "Status Voting: BUKA (Klik untuk Tutup)" : "Status Voting: DITUTUP (Klik untuk Buka)";
-    updateSyncLabels(true);
+    const ok = await pullFromCloud();
+    updateSyncLabels(ok);
     renderAdminCandidates();
   } else if (res.reason === "LOCKED_TEMP") {
     alert("Terlalu banyak percobaan salah! Tunggu 1 menit sebelum mencoba kembali.");
+  } else if (res.reason === "API_NOT_FOUND") {
+    alert("Endpoint /api/vote tidak ditemukan! Pastikan file api/vote.js sudah ada di repository GitHub.");
+  } else if (res.reason === "SERVER_ERROR") {
+    alert("Terjadi gangguan server: " + (res.detail || "Periksa pengaturan Vercel."));
   } else {
-    alert("PIN salah! Masukkan ADMIN_PIN rahasia panitia.");
+    alert("PIN salah! Pastikan kamu memasukkan nilai ADMIN_PIN yang tersimpan di Vercel (lalu sudah di-Redeploy).");
   }
 }
 
@@ -584,7 +640,7 @@ async function handleConnectFirebase() {
   const ok = await pullFromCloud();
   updateSyncLabels(ok);
   renderAll();
-  alert(ok ? "Sinkronisasi server berhasil!" : "Gagal terhubung. Periksa NPOINT_URL di Vercel.");
+  alert(ok ? "Sinkronisasi server berhasil!" : `Gagal terhubung: ${lastServerError || "Periksa NPOINT_URL di Vercel."}`);
 }
 
 async function handleToggleVoting() {
@@ -630,7 +686,7 @@ async function handleDeleteCandidate(id) {
 
 function renderAdminCandidates() {
   const box = document.getElementById("admin-candidate-list");
-  box.innerHTML = appState.candidates
+  box.innerHTML = (appState.candidates || [])
     .map(
       (c, i) => `
       <div class="admin-item-row">
@@ -728,10 +784,9 @@ async function bootstrapApp() {
   renderAll();
 
   setInterval(async () => {
-    updateRandomOnlineCounter();
     const updated = await pullFromCloud();
+    updateSyncLabels(updated);
     if (updated) {
-      updateSyncLabels(true);
       checkNewLiveToast();
       renderQuickCount();
       updateVoteCountsOnly();
