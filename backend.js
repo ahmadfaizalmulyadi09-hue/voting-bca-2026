@@ -1,56 +1,25 @@
 /* ============================================================================
-   BACKEND MODULE — BCA Year-End Celebration 2026 (Live Video Voting)
-   Mendukung npoint.io (10 detik jadi) dan Firebase Realtime Database.
+   SECURE CLIENT BRIDGE — BCA Year-End Celebration 2026
+   Seluruh koneksi database & PIN divalidasi di server (/api/vote).
    ============================================================================ */
 
 const APP_CONFIG = {
-  // Tempel URL npoint.io kamu di sini (Contoh: "https://api.npoint.io/7b8c9d0e1f2a3b4c5d6e")
-  DEFAULT_DB_URL: "https://api.npoint.io/b4d82bd8866f1cfb0c01",
-  ADMIN_PIN: "2026",
+  API_ENDPOINT: "/api/vote",
   STORAGE_KEY_STATE: "bca_2026_retro_state_v1",
   STORAGE_KEY_VOTED: "bca_2026_my_voted_id",
-  STORAGE_KEY_DEV: "bca_2026_device_id",
-  STORAGE_KEY_DB: "bca_2026_cloud_db_url"
+  STORAGE_KEY_DEV: "bca_2026_device_id"
 };
 
 let appState = {
   status: "OPEN",
-  candidates: [
-    {
-      id: "vid_1",
-      title: "1. Neon Nights KCU Serang (80s Remix)",
-      team: "Tim Layanan & CSO",
-      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-      votes: 18
-    },
-    {
-      id: "vid_2",
-      title: "2. Mesin Waktu 1986: Teller Bergoyang",
-      team: "Tim Operasional & Teller",
-      url: "https://www.youtube.com/watch?v=3JZ_D3ELwOQ",
-      votes: 24
-    },
-    {
-      id: "vid_3",
-      title: "3. Retro Hustle Kredit & Marketing",
-      team: "Tim Kredit & AO",
-      url: "https://www.youtube.com/watch?v=L_jWHffIx5E",
-      votes: 15
-    },
-    {
-      id: "vid_4",
-      title: "4. Synthwave Back Office Squad",
-      team: "Tim Support & Prioritas",
-      url: "https://www.youtube.com/watch?v=fJ9rUzIMcZQ",
-      votes: 21
-    }
-  ],
+  candidates: [],
   voters: {},
   recentLogs: []
 };
 
-let activeDbUrl = "";
+let activeDbUrl = APP_CONFIG.API_ENDPOINT;
 let lastSeenLogId = "";
+let sessionAdminPin = "";
 
 function getDeviceId() {
   let id = localStorage.getItem(APP_CONFIG.STORAGE_KEY_DEV);
@@ -62,47 +31,35 @@ function getDeviceId() {
 }
 
 function resolveDbUrl() {
-  const params = new URLSearchParams(window.location.search);
-  const urlParamDb = params.get("db");
-  if (urlParamDb) {
-    const clean = urlParamDb.replace(/\/+$/, "");
-    localStorage.setItem(APP_CONFIG.STORAGE_KEY_DB, clean);
-    return clean;
-  }
-  const saved = localStorage.getItem(APP_CONFIG.STORAGE_KEY_DB);
-  if (saved) return saved.replace(/\/+$/, "");
-  if (APP_CONFIG.DEFAULT_DB_URL) {
-    return APP_CONFIG.DEFAULT_DB_URL.replace(/\/+$/, "");
-  }
-  return "";
+  return APP_CONFIG.API_ENDPOINT;
 }
 
-function isNpointUrl(url) {
-  return String(url || "").includes("npoint.io");
+async function verifyPinOnServer(pin) {
+  try {
+    const res = await fetch(APP_CONFIG.API_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "verify_pin", pin })
+    });
+    if (res.ok) {
+      sessionAdminPin = pin;
+      return true;
+    }
+  } catch (err) {
+    console.error("PIN verification error:", err);
+  }
+  return false;
 }
 
 async function pullFromCloud() {
-  if (!activeDbUrl) return false;
   try {
-    const endpoint = isNpointUrl(activeDbUrl)
-      ? `${activeDbUrl}?t=${Date.now()}`
-      : `${activeDbUrl}/bca_voting_2026.json?t=${Date.now()}`;
-
-    const res = await fetch(endpoint);
+    const res = await fetch(`${APP_CONFIG.API_ENDPOINT}?t=${Date.now()}`);
     if (!res.ok) return false;
     const data = await res.json();
 
-    if (data && Array.isArray(data.candidates)) {
-      appState = {
-        status: data.status || "OPEN",
-        candidates: data.candidates,
-        voters: data.voters || {},
-        recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : []
-      };
+    if (data && data.ok && data.state) {
+      appState = data.state;
       localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(appState));
-      return true;
-    } else if (data === null || (typeof data === "object" && !data.candidates)) {
-      await pushToCloud();
       return true;
     }
   } catch (err) {
@@ -113,54 +70,66 @@ async function pullFromCloud() {
 
 async function pushToCloud() {
   localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(appState));
-  if (!activeDbUrl) return;
+  if (!sessionAdminPin) return false;
+
   try {
-    const endpoint = isNpointUrl(activeDbUrl)
-      ? activeDbUrl
-      : `${activeDbUrl}/bca_voting_2026.json`;
-
-    const method = isNpointUrl(activeDbUrl) ? "POST" : "PUT";
-
-    await fetch(endpoint, {
-      method: method,
+    const res = await fetch(APP_CONFIG.API_ENDPOINT, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(appState)
+      body: JSON.stringify({
+        action: "admin_sync",
+        pin: sessionAdminPin,
+        payload: { state: appState }
+      })
     });
+    const data = await res.json();
+    if (data && data.ok && data.state) {
+      appState = data.state;
+      return true;
+    }
   } catch (err) {
     console.error("Cloud push error:", err);
   }
+  return false;
 }
 
 async function submitVoteToBackend(name, unit, candidateId) {
-  if (activeDbUrl) {
-    await pullFromCloud();
-  }
-
   const devId = getDeviceId();
-  if (appState.voters && appState.voters[devId]) {
-    localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, appState.voters[devId].candidateId);
-    return { ok: false, reason: "ALREADY_VOTED" };
+  try {
+    const res = await fetch(APP_CONFIG.API_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "vote",
+        payload: { devId, name, unit, candidateId }
+      })
+    });
+    const data = await res.json();
+
+    if (data && data.ok) {
+      appState = data.state;
+      localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, candidateId);
+      localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(appState));
+      if (appState.recentLogs && appState.recentLogs[0]) {
+        lastSeenLogId = appState.recentLogs[0].id;
+      }
+      return { ok: true, logMsg: data.logMsg };
+    }
+
+    if (data && data.reason === "ALREADY_VOTED") {
+      if (data.votedId) localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, data.votedId);
+      await pullFromCloud();
+      return { ok: false, reason: "ALREADY_VOTED" };
+    }
+
+    return { ok: false, reason: (data && data.reason) || "ERROR" };
+  } catch (err) {
+    return { ok: false, reason: "NETWORK_ERROR" };
   }
-
-  const target = appState.candidates.find(c => c.id === candidateId);
-  if (!target) return { ok: false, reason: "NOT_FOUND" };
-
-  target.votes = (Number(target.votes) || 0) + 1;
-  appState.voters[devId] = { name, unit, candidateId, ts: Date.now() };
-
-  const logMsg = `${name} (${unit}) memilih "${target.title}"`;
-  const logEntry = { id: "LOG_" + Date.now(), text: logMsg };
-  appState.recentLogs = [logEntry, ...(appState.recentLogs || [])].slice(0, 15);
-  lastSeenLogId = logEntry.id;
-
-  localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, candidateId);
-  await pushToCloud();
-
-  return { ok: true, logMsg };
 }
 
 async function simulateVoteInBackend() {
-  if (appState.candidates.length === 0) return null;
+  if (!appState.candidates || appState.candidates.length === 0) return null;
   const sampleNames = [
     "Rina (CSO)",
     "Dimas (Kredit)",
