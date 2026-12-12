@@ -87,17 +87,17 @@ function updateRandomOnlineCounter() {
   document.getElementById("live-traffic-text").innerText = `LIVE TRAFFIC: ${base + jitter} ONLINE`;
 }
 
-function updateSyncLabels(isCloud) {
+function updateSyncLabels(isConnected) {
   const qcLabel = document.getElementById("qc-sync-label");
   const adminStatus = document.getElementById("firebase-conn-status");
-  if (isCloud) {
-    qcLabel.innerHTML = "🟢 Live Cloud Sync (Online Database Aktif)";
+  if (isConnected) {
+    qcLabel.innerHTML = "🟢 Secure Cloud Sync Aktif (Server Terlindungi)";
     qcLabel.style.color = "#4ade80";
-    if (adminStatus) adminStatus.innerText = "✅ Terhubung ke Cloud Database: " + activeDbUrl;
+    if (adminStatus) adminStatus.innerText = "✅ Terhubung ke Secure Backend Server (/api/vote)";
   } else {
-    qcLabel.innerHTML = "🟡 Mode Lokal (Isi URL Database di Admin untuk Multi-HP)";
+    qcLabel.innerHTML = "🟡 Menghubungkan ke Server...";
     qcLabel.style.color = "#f5b841";
-    if (adminStatus) adminStatus.innerText = "⚠️ Belum terhubung ke database online.";
+    if (adminStatus) adminStatus.innerText = "⚠️ Pastikan NPOINT_URL sudah diisi di Vercel Environment Variables.";
   }
 }
 
@@ -249,6 +249,10 @@ function renderQuickCount() {
 }
 
 async function handleSimulateVote() {
+  if (!isAdminUnlocked) {
+    alert("Buka Dashboard Admin terlebih dahulu untuk menjalankan simulasi.");
+    return;
+  }
   const logMsg = await simulateVoteInBackend();
   if (!logMsg) return;
   spawnLiveToast(logMsg);
@@ -257,11 +261,7 @@ async function handleSimulateVote() {
 }
 
 function openQrModal() {
-  const shareUrl = new URL(window.location.href);
-  if (activeDbUrl) {
-    shareUrl.searchParams.set("db", activeDbUrl);
-  }
-  const finalUrl = shareUrl.toString();
+  const finalUrl = window.location.origin + window.location.pathname;
   document.getElementById("qr-code-img").src =
     `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=6&data=${encodeURIComponent(finalUrl)}`;
   document.getElementById("qr-url-text").innerText = finalUrl;
@@ -328,31 +328,30 @@ function startWinnerReveal() {
   }, 950);
 }
 
-function verifyAdminPin() {
+async function verifyAdminPin() {
   const val = document.getElementById("admin-pin-input").value.trim();
-  if (val === APP_CONFIG.ADMIN_PIN) {
+  const valid = await verifyPinOnServer(val);
+  if (valid) {
     isAdminUnlocked = true;
     document.getElementById("admin-login-box").style.display = "none";
     document.getElementById("admin-dashboard").style.display = "block";
-    updateSyncLabels(!!activeDbUrl);
+    const dbInput = document.getElementById("firebase-url-input");
+    if (dbInput) {
+      dbInput.value = "Terkunci Aman di Server Vercel";
+      dbInput.disabled = true;
+    }
+    updateSyncLabels(true);
     renderAdminCandidates();
   } else {
-    alert("PIN salah! Gunakan PIN default: " + APP_CONFIG.ADMIN_PIN);
+    alert("PIN salah! Pastikan memasukkan ADMIN_PIN yang diatur di Vercel.");
   }
 }
 
 async function handleConnectFirebase() {
-  const raw = document.getElementById("firebase-url-input").value.trim().replace(/\/+$/, "");
-  if (!raw || !raw.startsWith("https://")) {
-    alert("Masukkan URL database online yang valid (diawali https://...)");
-    return;
-  }
-  activeDbUrl = raw;
-  localStorage.setItem(APP_CONFIG.STORAGE_KEY_DB, activeDbUrl);
-  await pullFromCloud();
-  updateSyncLabels(true);
+  const ok = await pullFromCloud();
+  updateSyncLabels(ok);
   renderAll();
-  alert("Berhasil terhubung ke Online Database!");
+  alert(ok ? "Sinkronisasi server berhasil!" : "Gagal terhubung. Periksa NPOINT_URL di Vercel.");
 }
 
 async function handleToggleVoting() {
@@ -480,33 +479,28 @@ function fireConfetti() {
 
 async function bootstrapApp() {
   loadVoterProfile();
-  activeDbUrl = resolveDbUrl();
+  const connected = await pullFromCloud();
+  updateSyncLabels(connected);
 
-  if (activeDbUrl) {
-    document.getElementById("firebase-url-input").value = activeDbUrl;
-    updateSyncLabels(true);
-    await pullFromCloud();
-  } else {
+  if (!connected) {
     const localRaw = localStorage.getItem(APP_CONFIG.STORAGE_KEY_STATE);
     if (localRaw) {
       try {
         appState = JSON.parse(localRaw);
       } catch (e) {}
     }
-    updateSyncLabels(false);
   }
 
   renderAll();
 
   setInterval(async () => {
     updateRandomOnlineCounter();
-    if (activeDbUrl) {
-      const updated = await pullFromCloud();
-      if (updated) {
-        checkNewLiveToast();
-        renderQuickCount();
-        updateVoteCountsOnly();
-      }
+    const updated = await pullFromCloud();
+    if (updated) {
+      updateSyncLabels(true);
+      checkNewLiveToast();
+      renderQuickCount();
+      updateVoteCountsOnly();
     }
   }, 2500);
 }
