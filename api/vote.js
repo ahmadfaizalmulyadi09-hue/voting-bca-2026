@@ -12,22 +12,10 @@ const DEFAULT_CANDIDATES = [
     team: "Tim Operasional & Teller",
     url: "https://www.youtube.com/watch?v=3JZ_D3ELwOQ",
     votes: 0
-  },
-  {
-    id: "vid_3",
-    title: "3. Retro Hustle Kredit & Marketing",
-    team: "Tim Kredit & AO",
-    url: "https://www.youtube.com/watch?v=L_jWHffIx5E",
-    votes: 0
-  },
-  {
-    id: "vid_4",
-    title: "4. Synthwave Back Office Squad",
-    team: "Tim Support & Prioritas",
-    url: "https://www.youtube.com/watch?v=fJ9rUzIMcZQ",
-    votes: 0
   }
 ];
+
+const failedPinAttempts = new Map();
 
 function createInitialState() {
   return {
@@ -45,6 +33,8 @@ module.exports = async function handler(req, res) {
   if (!dbUrl) {
     return res.status(500).json({ ok: false, error: "NPOINT_URL belum diatur di Vercel" });
   }
+
+  const clientIp = String(req.headers["x-forwarded-for"] || "unknown").split(",")[0].trim();
 
   try {
     if (req.method === "GET") {
@@ -80,9 +70,20 @@ module.exports = async function handler(req, res) {
       const { action, pin, payload } = body;
 
       if (action === "verify_pin") {
+        const record = failedPinAttempts.get(clientIp) || { count: 0, lockUntil: 0 };
+        if (Date.now() < record.lockUntil) {
+          return res.status(429).json({ ok: false, reason: "LOCKED_TEMP" });
+        }
         if (String(pin || "").trim() === adminPin) {
+          failedPinAttempts.delete(clientIp);
           return res.status(200).json({ ok: true });
         }
+        record.count += 1;
+        if (record.count >= 4) {
+          record.lockUntil = Date.now() + 60 * 1000;
+          record.count = 0;
+        }
+        failedPinAttempts.set(clientIp, record);
         return res.status(401).json({ ok: false, reason: "INVALID_PIN" });
       }
 
