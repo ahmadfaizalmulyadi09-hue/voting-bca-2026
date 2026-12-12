@@ -20,9 +20,8 @@ const memorySessions = new Map();
 let lastSessionPersistTs = 0;
 
 function normalizeNpointUrl(raw) {
-  let url = String(raw || "").trim().replace(/\/+\$/, "");
+  let url = String(raw || "").trim().replace(/\/+$/, "");
   if (!url) return "";
-  // Otomatis ubah jika yang ditempel adalah link halaman web npoint.io/docs/ID
   const docsMatch = url.match(/npoint\.io\/docs\/([a-zA-Z0-9_-]+)/);
   if (docsMatch && docsMatch[1]) {
     return `https://api.npoint.io/${docsMatch[1]}`;
@@ -41,7 +40,7 @@ function createInitialState() {
 }
 
 function pruneAndMergeSessions(persistedSessions, currentSid, now) {
-  const TTL_MS = 25000; // Sesi dianggap offline jika tidak aktif > 25 detik
+  const TTL_MS = 25000;
   const merged = {};
 
   if (persistedSessions && typeof persistedSessions === "object") {
@@ -79,7 +78,6 @@ module.exports = async function handler(req, res) {
       const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
       const { action, pin, payload } = body;
 
-      // 1. Verifikasi PIN dilakukan lebih dulu sebelum cek database
       if (action === "verify_pin") {
         const record = failedPinAttempts.get(clientIp) || { count: 0, lockUntil: 0 };
         if (Date.now() < record.lockUntil) {
@@ -120,11 +118,17 @@ module.exports = async function handler(req, res) {
 
       if (action === "vote") {
         const { devId, name, unit, candidateId } = payload || {};
+        const cleanName = String(name || "").trim().slice(0, 60);
+        const cleanUnit = String(unit || "").trim().slice(0, 40);
+
         if (state.status === "CLOSED") {
           return res.status(403).json({ ok: false, reason: "CLOSED" });
         }
         if (!devId || !candidateId) {
           return res.status(400).json({ ok: false, reason: "BAD_REQUEST" });
+        }
+        if (!cleanName || !cleanUnit || cleanUnit === "-") {
+          return res.status(400).json({ ok: false, reason: "MISSING_IDENTITY" });
         }
         if (state.voters && state.voters[devId]) {
           return res.status(409).json({
@@ -141,8 +145,8 @@ module.exports = async function handler(req, res) {
 
         target.votes = (Number(target.votes) || 0) + 1;
         state.voters[devId] = {
-          name: String(name || "Peserta").slice(0, 60),
-          unit: String(unit || "-").slice(0, 40),
+          name: cleanName,
+          unit: cleanUnit,
           candidateId,
           ts: now
         };
