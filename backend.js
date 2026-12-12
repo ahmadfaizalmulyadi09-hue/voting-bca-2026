@@ -7,7 +7,8 @@ const APP_CONFIG = {
   API_ENDPOINT: "/api/vote",
   STORAGE_KEY_STATE: "bca_2026_retro_state_v2",
   STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v2",
-  STORAGE_KEY_DEV: "bca_2026_device_id_v2"
+  STORAGE_KEY_DEV: "bca_2026_device_id_v2",
+  SESSION_KEY_TAB: "bca_2026_live_sid_v1"
 };
 
 let appState = {
@@ -19,6 +20,8 @@ let appState = {
 
 let lastSeenLogId = "";
 let sessionAdminPin = "";
+let liveOnlineCount = 0;
+let lastServerError = "";
 
 function getDeviceId() {
   let id = localStorage.getItem(APP_CONFIG.STORAGE_KEY_DEV);
@@ -27,6 +30,15 @@ function getDeviceId() {
     localStorage.setItem(APP_CONFIG.STORAGE_KEY_DEV, id);
   }
   return id;
+}
+
+function getLiveSessionId() {
+  let sid = sessionStorage.getItem(APP_CONFIG.SESSION_KEY_TAB);
+  if (!sid) {
+    sid = "SID_" + Date.now() + "_" + Math.random().toString(36).substring(2, 8).toUpperCase();
+    sessionStorage.setItem(APP_CONFIG.SESSION_KEY_TAB, sid);
+  }
+  return sid;
 }
 
 async function verifyPinOnServer(pin) {
@@ -41,7 +53,10 @@ async function verifyPinOnServer(pin) {
       return { ok: true };
     }
     const data = await res.json().catch(() => ({}));
-    return { ok: false, reason: data.reason || "INVALID_PIN" };
+    if (res.status === 404) {
+      return { ok: false, reason: "API_NOT_FOUND" };
+    }
+    return { ok: false, reason: data.reason || (res.status === 401 ? "INVALID_PIN" : "SERVER_ERROR"), detail: data.error || "" };
   } catch (err) {
     return { ok: false, reason: "NETWORK_ERROR" };
   }
@@ -49,12 +64,20 @@ async function verifyPinOnServer(pin) {
 
 async function pullFromCloud() {
   try {
-    const res = await fetch(`${APP_CONFIG.API_ENDPOINT}?t=${Date.now()}`);
-    if (!res.ok) return false;
-    const data = await res.json();
+    const sid = encodeURIComponent(getLiveSessionId());
+    const res = await fetch(`${APP_CONFIG.API_ENDPOINT}?sid=${sid}&t=${Date.now()}`);
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      lastServerError = data.error || data.reason || `HTTP ${res.status}`;
+      return false;
+    }
 
     if (data && data.ok && data.state) {
       appState = data.state;
+      liveOnlineCount = Number(data.onlineCount) || 1;
+      lastServerError = "";
+
       const devId = getDeviceId();
       if (!appState.voters || !appState.voters[devId]) {
         localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
@@ -63,7 +86,7 @@ async function pullFromCloud() {
       return true;
     }
   } catch (err) {
-    console.warn("Cloud sync retry:", err);
+    lastServerError = "Koneksi terputus";
   }
   return false;
 }
@@ -82,13 +105,15 @@ async function pushToCloud() {
         payload: { state: appState }
       })
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (data && data.ok && data.state) {
       appState = data.state;
+      if (data.onlineCount) liveOnlineCount = Number(data.onlineCount);
       return true;
     }
+    lastServerError = data.error || data.reason || `HTTP ${res.status}`;
   } catch (err) {
-    console.error("Cloud push error:", err);
+    lastServerError = "Gagal menyimpan ke server";
   }
   return false;
 }
@@ -104,10 +129,11 @@ async function submitVoteToBackend(name, unit, candidateId) {
         payload: { devId, name, unit, candidateId }
       })
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
 
     if (data && data.ok) {
       appState = data.state;
+      if (data.onlineCount) liveOnlineCount = Number(data.onlineCount);
       localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, candidateId);
       localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(appState));
       if (appState.recentLogs && appState.recentLogs[0]) {
