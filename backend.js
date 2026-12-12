@@ -5,9 +5,9 @@
 
 const APP_CONFIG = {
   API_ENDPOINT: "/api/vote",
-  STORAGE_KEY_STATE: "bca_2026_retro_state_v1",
-  STORAGE_KEY_VOTED: "bca_2026_my_voted_id",
-  STORAGE_KEY_DEV: "bca_2026_device_id"
+  STORAGE_KEY_STATE: "bca_2026_retro_state_v2",
+  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v2",
+  STORAGE_KEY_DEV: "bca_2026_device_id_v2"
 };
 
 let appState = {
@@ -17,7 +17,6 @@ let appState = {
   recentLogs: []
 };
 
-let activeDbUrl = APP_CONFIG.API_ENDPOINT;
 let lastSeenLogId = "";
 let sessionAdminPin = "";
 
@@ -30,10 +29,6 @@ function getDeviceId() {
   return id;
 }
 
-function resolveDbUrl() {
-  return APP_CONFIG.API_ENDPOINT;
-}
-
 async function verifyPinOnServer(pin) {
   try {
     const res = await fetch(APP_CONFIG.API_ENDPOINT, {
@@ -43,12 +38,13 @@ async function verifyPinOnServer(pin) {
     });
     if (res.ok) {
       sessionAdminPin = pin;
-      return true;
+      return { ok: true };
     }
+    const data = await res.json().catch(() => ({}));
+    return { ok: false, reason: data.reason || "INVALID_PIN" };
   } catch (err) {
-    console.error("PIN verification error:", err);
+    return { ok: false, reason: "NETWORK_ERROR" };
   }
-  return false;
 }
 
 async function pullFromCloud() {
@@ -59,6 +55,10 @@ async function pullFromCloud() {
 
     if (data && data.ok && data.state) {
       appState = data.state;
+      const devId = getDeviceId();
+      if (!appState.voters || !appState.voters[devId]) {
+        localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
+      }
       localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(appState));
       return true;
     }
@@ -129,7 +129,7 @@ async function submitVoteToBackend(name, unit, candidateId) {
 }
 
 async function simulateVoteInBackend() {
-  if (!appState.candidates || appState.candidates.length === 0) return null;
+  if (!sessionAdminPin || !appState.candidates || appState.candidates.length === 0) return null;
   const sampleNames = [
     "Rina (CSO)",
     "Dimas (Kredit)",
