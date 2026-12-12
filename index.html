@@ -15,7 +15,7 @@
     <!-- TOP NAVBAR -->
     <header class="topbar">
       <div class="brand-group">
-        <div class="bca-logo-badge">
+        <div class="bca-logo-badge" id="secret-logo-trigger" title="BCA KCU Serang">
           <svg height="28" viewBox="0 0 256 76" xmlns="http://www.w3.org/2000/svg">
             <path d="M38 6 C56 6, 69 9, 71 24 C73 37, 73 41, 71 53 C69 66, 56 69, 38 69 C20 69, 7 66, 5 53 C3 41, 3 37, 5 24 C7 9, 20 6, 38 6 Z" fill="none" stroke="#005BAA" stroke-width="3.5"/>
             <path d="M38 13 C43.5 13, 47.5 17.2, 47.5 22.5 C47.5 28.2, 41 35, 39.2 44.5 L36.8 44.5 C35 35, 28.5 28.2, 28.5 22.5 C28.5 17.2, 32.5 13, 38 13 Z" fill="#005BAA"/>
@@ -41,7 +41,7 @@
       <nav class="nav-pills">
         <button class="nav-btn active" id="nav-vote" onclick="switchView('vote')">🗳️ Bilik Voting</button>
         <button class="nav-btn" id="nav-qc" onclick="switchView('qc')">📊 Live Quick Count</button>
-        <button class="nav-btn" id="nav-admin" onclick="switchView('admin')">🔐 Admin</button>
+        <button class="nav-btn" id="nav-admin" style="display: none;" onclick="switchView('admin')">🔐 Admin</button>
       </nav>
     </header>
 
@@ -82,7 +82,7 @@
           </div>
           <div class="odometer-divider"></div>
           <div>
-            <div class="sync-status-main" id="qc-sync-label">Mode: Lokal Browser</div>
+            <div class="sync-status-main" id="qc-sync-label">Menghubungkan Server...</div>
             <div class="sync-status-sub">Auto-refresh setiap 2.5 detik</div>
           </div>
         </div>
@@ -90,7 +90,7 @@
         <div class="qc-controls">
           <button class="btn-shimmer btn-gold" onclick="openQrModal()">📱 QR Scan Layar</button>
           <button class="btn-shimmer btn-primary" onclick="toggleFullscreen()">⛶ Fullscreen Proyektor</button>
-          <button class="btn-shimmer btn-ghost" onclick="handleSimulateVote()">⚡ Simulasi Vote</button>
+          <button class="btn-shimmer btn-ghost" id="btn-sim-vote" style="display: none;" onclick="handleSimulateVote()">⚡ Simulasi Vote</button>
           <button class="btn-shimmer btn-pink" onclick="startWinnerReveal()">🚀 Reveal Pemenang</button>
         </div>
       </div>
@@ -98,30 +98,28 @@
       <div class="leaderboard-list" id="leaderboard-list"></div>
     </section>
 
-    <!-- VIEW 3: PANEL ADMINISTRATOR -->
+    <!-- VIEW 3: PANEL ADMINISTRATOR (TERSEMBUNYI DARI PESERTA) -->
     <section id="view-admin" style="display: none;">
       <div class="admin-card admin-login-card" id="admin-login-box">
-        <h3 class="centered-title">🔐 Akses Panitia / Administrator</h3>
-        <p class="admin-desc">Masukkan PIN Panitia untuk mengelola video lomba, database online, dan reset suara.</p>
-        <input type="password" id="admin-pin-input" class="retro-input pin-field" placeholder="Masukkan PIN (Default: 2026)" />
+        <h3 class="centered-title">🔐 Akses Khusus Panitia</h3>
+        <p class="admin-desc">Masukkan PIN Rahasia Panitia yang diatur di server Vercel.</p>
+        <input type="password" id="admin-pin-input" class="retro-input pin-field" placeholder="Masukkan PIN Admin" onkeydown="if(event.key==='Enter') verifyAdminPin()" />
         <button class="btn-shimmer btn-primary full-width" onclick="verifyAdminPin()">Buka Dashboard Admin</button>
       </div>
 
       <div id="admin-dashboard" style="display: none;">
-        <!-- Cloud Database Sync Box -->
         <div class="admin-card">
-          <h3>☁️ Koneksi Database Real-Time (npoint.io / Firebase URL)</h3>
+          <h3>☁️ Status Keamanan Server &amp; Database</h3>
           <p class="admin-help-text">
-            Tempel URL <strong>npoint.io</strong> kamu (contoh: <code class="code-highlight">https://api.npoint.io/7b8c9d0e1f2a3b4c5d6e</code>) agar suara dari semua HP peserta masuk ke proyektor secara langsung.
+            Koneksi database dan PIN terkunci aman di <strong>Vercel Environment Variables</strong> sehingga tidak dapat dilihat peserta.
           </p>
           <div class="flex-row-wrap">
-            <input type="text" id="firebase-url-input" class="retro-input flex-grow-input" placeholder="https://api.npoint.io/..." />
-            <button class="btn-shimmer btn-gold" onclick="handleConnectFirebase()">Hubungkan &amp; Sinkronkan</button>
+            <button class="btn-shimmer btn-gold" onclick="handleConnectFirebase()">🔄 Sinkronkan Ulang Server</button>
+            <button class="btn-shimmer btn-ghost" onclick="lockAdminSession()">🔒 Kunci Sesi Admin</button>
           </div>
           <div id="firebase-conn-status" class="conn-status-text"></div>
         </div>
 
-        <!-- Voting Gate & Data Controls -->
         <div class="admin-card">
           <h3>🎛️ Kontrol Status Voting &amp; Rekap Data</h3>
           <div class="flex-row-wrap">
@@ -131,7 +129,6 @@
           </div>
         </div>
 
-        <!-- Candidate Manager -->
         <div class="admin-card">
           <h3>🎬 Tambah &amp; Kelola Video Peserta</h3>
           <div class="admin-grid-form">
@@ -170,7 +167,7 @@
       <h3 class="modal-heading">Arahkan Kamera HP Kamu!</h3>
       <p class="modal-subtext">Scan QR Code di bawah ini untuk membuka bilik voting video BCA Serang 2026</p>
       <div class="qr-white-box">
-        <img id="qr-code-img" src="" alt="QR Code Voting" width="230" height="230" />
+        <div id="qr-code-container"></div>
       </div>
       <div id="qr-url-text" class="qr-url-caption"></div>
       <button class="btn-shimmer btn-primary full-width" onclick="closeQrModal()">Tutup Layar QR</button>
