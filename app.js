@@ -183,7 +183,7 @@ const QrSvgEngine = (() => {
 
     const fmt = 0x77c4;
     for (let i = 0; i < 15; i++) {
-      const bit = (fmt >>> i) & 1;
+      const bit = (fmt >>> (14 - i)) & 1;
       if (i < 6) setFunc(8, i, bit);
       else if (i < 8) setFunc(8, i + 1, bit);
       else setFunc(8, size - 15 + i, bit);
