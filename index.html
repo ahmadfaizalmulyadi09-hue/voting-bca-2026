@@ -154,15 +154,15 @@
         <div class="admin-card" id="bca-audit-card">
           <div class="audit-header-row">
             <div>
-              <h3>🕵️ Audit Log Pemilih (Khusus Panitia — Tanpa Sensor)</h3>
+              <h3>🕵️ Audit Log Pemilih (Khusus Panitia — Tanpa Sensor) <span class="audit-new-tag">MENU BARU</span></h3>
               <p class="admin-help-text audit-sub-note">
                 Pantau rincian pemilih asli secara real-time (auto-refresh tiap 2,5 detik). Data ini tersembunyi dari peserta umum.
               </p>
             </div>
             <span class="audit-total-pill" id="audit-voter-count">Total: 0 Pemilih</span>
           </div>
-
-          <div class="audit-toolbar">
+          
+        <div class="audit-toolbar">
             <input
               type="text"
               id="audit-search-input"
@@ -173,7 +173,7 @@
               <option value="ALL">Semua Video Kandidat</option>
             </select>
             <button type="button" class="btn-shimmer btn-ghost" id="audit-btn-refresh">🔄 Refresh</button>
-            <button type="button" class="btn-shimmer btn-gold" id="audit-btn-export">📥 Export Log CSV</button>
+            <button type="button" class="btn-shimmer btn-cyan" id="audit-btn-export">📥 Export Log Pemilih (CSV)</button>
           </div>
 
           <div class="audit-table-wrap">
