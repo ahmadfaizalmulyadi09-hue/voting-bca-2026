@@ -29,6 +29,14 @@ function normalizeNpointUrl(raw) {
   return url;
 }
 
+function maskTrailingClue(str) {
+  const clean = String(str || "").trim();
+  if (!clean) return "***";
+  if (clean.length === 1) return "*";
+  if (clean.length === 2) return "*" + clean.slice(-1);
+  return "*".repeat(clean.length - 2) + clean.slice(-2);
+}
+
 function createInitialState() {
   return {
     status: "OPEN",
@@ -151,7 +159,9 @@ module.exports = async function handler(req, res) {
           ts: now
         };
 
-        const logMsg = `${state.voters[devId].name} (${state.voters[devId].unit}) memilih "${target.title}"`;
+        const maskedName = maskTrailingClue(cleanName);
+        const maskedUnit = maskTrailingClue(cleanUnit);
+        const logMsg = `${maskedName} (${maskedUnit}) telah memberikan suara rahasia! 🤫`;
         const logEntry = { id: "LOG_" + now, text: logMsg };
         state.recentLogs = [logEntry, ...state.recentLogs].slice(0, 15);
 
