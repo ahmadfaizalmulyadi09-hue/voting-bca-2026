@@ -1,10 +1,12 @@
 /* ============================================================================
-   FRONTEND UI, QR SVG ENGINE & INTERACTION MODULE — BCA Celebration 2026
+   FRONTEND UI, VIDEO PLAYER ANTI-RESET, SECRET BARCHART & ADMIN CONTROLS
    ============================================================================ */
 
 let isAdminUnlocked = false;
 let logoTapCount = 0;
 let logoTapTimer = null;
+let lastRenderedCandidateSig = "";
+const revealedSecretCards = new Set();
 
 function escapeHtml(str) {
   return String(str || "")
@@ -22,7 +24,7 @@ function maskTrailingClueUi(str) {
   return "*".repeat(clean.length - 2) + clean.slice(-2);
 }
 
-/* Built-in Zero-Dependency QR Code SVG Generator (ISO/IEC 18004 Byte Mode, EC-L) */
+/* Built-in Zero-Dependency QR Code SVG Generator */
 const QrSvgEngine = (() => {
   const GF_EXP = new Uint8Array(512);
   const GF_LOG = new Uint8Array(256);
@@ -216,20 +218,32 @@ const QrSvgEngine = (() => {
   return { renderSvg };
 })();
 
+/* Pemutar Video Multi-Format dengan ReferrerPolicy agar tidak blank */
 function buildEmbedMedia(rawUrl) {
   const url = String(rawUrl || "").trim();
   if (!url) {
-    return '<div class="video-empty-placeholder">Video belum diisi</div>';
+    return '<div class="video-empty-placeholder">Link video belum diisi panitia</div>';
   }
 
-  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   if (ytMatch && ytMatch[1]) {
-    return `<iframe src="https://www.youtube.com/embed/${ytMatch[1]}?rel=0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`;
+    const vidId = ytMatch[1];
+    return `<iframe
+      src="https://www.youtube.com/embed/${vidId}?rel=0&modestbranding=1&playsinline=1"
+      title="Video Kandidat"
+      referrerpolicy="strict-origin-when-cross-origin"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+      allowfullscreen></iframe>`;
   }
 
-  const driveMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  const driveMatch = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)/);
   if (driveMatch && driveMatch[1]) {
-    return `<iframe src="https://drive.google.com/file/d/${driveMatch[1]}/preview" allow="autoplay"></iframe>`;
+    return `<iframe
+      src="https://drive.google.com/file/d/${driveMatch[1]}/preview"
+      title="Video Google Drive"
+      referrerpolicy="strict-origin-when-cross-origin"
+      allow="autoplay; fullscreen"
+      allowfullscreen></iframe>`;
   }
 
   return `<video src="${escapeHtml(url)}" controls playsinline preload="metadata"></video>`;
@@ -238,7 +252,7 @@ function buildEmbedMedia(rawUrl) {
 function saveVoterProfile() {
   localStorage.setItem("bca_2026_vname", document.getElementById("voter-name").value);
   localStorage.setItem("bca_2026_vunit", document.getElementById("voter-unit").value);
-  renderVotingCards();
+  syncVotingCardsState();
 }
 
 function loadVoterProfile() {
@@ -288,6 +302,7 @@ function switchView(view) {
 
   if (view === "qc") renderQuickCount();
   if (view === "admin" && isAdminUnlocked) {
+    renderAdminAccessControls();
     renderAdminCandidates();
     if (typeof renderAuditLogTable === "function") renderAuditLogTable();
   }
@@ -356,49 +371,40 @@ function updateSyncLabels(isConnected) {
     qcLabel.innerHTML = `🟡 Menghubungkan ke Server...${errInfo}`;
     qcLabel.style.color = "#f5b841";
     if (adminStatus) {
-      adminStatus.innerText = `⚠️ Server belum terhubung${errInfo}. Pastikan NPOINT_URL di Vercel sudah benar lalu Redeploy.`;
+      adminStatus.innerText = `⚠️ Server belum terhubung${errInfo}. Pastikan NPOINT_URL di Vercel sudah benar.`;
     }
   }
 }
 
+/* Toggle Hide/Show Bintang Secret per Kartu Video */
+function toggleCardSecret(candidateId) {
+  if (revealedSecretCards.has(candidateId)) {
+    revealedSecretCards.delete(candidateId);
+  } else {
+    revealedSecretCards.add(candidateId);
+  }
+  syncVotingCardsState();
+}
+
 function renderAll() {
-  renderVotingCards();
+  renderVotingCardsStructure();
+  syncVotingCardsState();
   renderQuickCount();
   if (isAdminUnlocked) {
+    renderAdminAccessControls();
     renderAdminCandidates();
     if (typeof renderAuditLogTable === "function") renderAuditLogTable();
   }
 }
 
-function renderVotingCards() {
+/* Membangun struktur DOM kartu video hanya jika daftar kandidat berubah (agar video tidak reload) */
+function renderVotingCardsStructure() {
   const grid = document.getElementById("video-grid");
-  const devId = getDeviceId();
-  const myVotedId =
-    localStorage.getItem(APP_CONFIG.STORAGE_KEY_VOTED) ||
-    (myCloudVote && myCloudVote.candidateId) ||
-    (appState.voters && appState.voters[devId] && appState.voters[devId].candidateId) ||
-    "";
-  const badge = document.getElementById("voter-status-badge");
+  if (!grid) return;
 
-  const voterNameVal = (document.getElementById("voter-name")?.value || "").trim();
-  const voterUnitVal = (document.getElementById("voter-unit")?.value || "").trim();
-  const isIdentityReady = voterNameVal.length > 0 && voterUnitVal.length > 0;
-
-  if (appState.status === "CLOSED") {
-    badge.className = "vote-status-badge locked";
-    badge.innerText = "🔒 Voting Ditutup Panitia";
-  } else if (myVotedId) {
-    badge.className = "vote-status-badge locked";
-    badge.innerText = "✅ Suara Kamu Sudah Masuk!";
-  } else if (!isIdentityReady) {
-    badge.className = "vote-status-badge locked";
-    badge.innerText = "⚠️ Isi Nama & Unit Kerja Dulu";
-  } else {
-    badge.className = "vote-status-badge";
-    badge.innerText = "✅ Hak Suara: Tersedia (1x)";
-  }
-
-  if (!appState.candidates || appState.candidates.length === 0) {
+  const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
+  if (candidates.length === 0) {
+    lastRenderedCandidateSig = "";
     grid.innerHTML = `
       <div class="admin-card" style="grid-column: 1 / -1; text-align: center; padding: 32px;">
         <h3 style="margin-bottom: 8px;">⏳ Memuat Daftar Video Peserta...</h3>
@@ -408,24 +414,18 @@ function renderVotingCards() {
     return;
   }
 
-  grid.innerHTML = appState.candidates
-    .map((c, idx) => {
-      const isMyPick = myVotedId === c.id;
-      let btnHtml = "";
-      if (isMyPick) {
-        btnHtml = `<button type="button" class="btn-shimmer btn-gold" disabled>⭐ Pilihan Kamu</button>`;
-      } else if (myVotedId || appState.status === "CLOSED") {
-        btnHtml = `<button type="button" class="btn-shimmer btn-ghost" disabled>Terkunci</button>`;
-      } else if (!isIdentityReady) {
-        btnHtml = `<button type="button" class="btn-shimmer btn-ghost" disabled title="Wajib isi Nama Lengkap dan Divisi / Unit Kerja terlebih dahulu">🔒 Isi Nama &amp; Unit Dulu</button>`;
-      } else {
-        btnHtml = `<button type="button" class="btn-shimmer btn-primary" onclick="castVote('${c.id}')">🗳️ Vote Video Ini</button>`;
-      }
+  const sig = candidates.map(c => `${c.id}::${c.title}::${c.team}::${c.url}`).join("||");
+  if (sig === lastRenderedCandidateSig) return;
+  lastRenderedCandidateSig = sig;
 
+  grid.innerHTML = candidates
+    .map((c, idx) => {
+      const safeUrl = escapeHtml(c.url);
       return `
-        <article class="video-card ${isMyPick ? "voted-card" : ""}" onmousemove="tiltCard(event, this)" onmouseleave="resetTilt(this)">
+        <article class="video-card" id="video-card-${c.id}">
           <div class="video-frame-box">
             <span class="video-number-tag">KANDIDAT #0${idx + 1}</span>
+            ${c.url ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="video-ext-link" title="Buka video di tab baru">↗ Buka Video</a>` : ""}
             ${buildEmbedMedia(c.url)}
           </div>
           <div class="card-body">
@@ -433,9 +433,26 @@ function renderVotingCards() {
               <h3 class="card-title">${escapeHtml(c.title)}</h3>
               <div class="card-team">🏢 ${escapeHtml(c.team)}</div>
             </div>
-            <div class="card-footer">
-              <span class="vote-counter-pill" id="card-votes-${c.id}">🔥 ${c.votes || 0} Suara</span>
-              ${btnHtml}
+
+            <div>
+              <div class="card-footer">
+                <div class="secret-vote-group">
+                  <span class="vote-counter-pill" id="card-votes-${c.id}">🔥 *** Suara</span>
+                  <button type="button" class="btn-eye-toggle" id="card-eye-${c.id}" onclick="toggleCardSecret('${c.id}')" title="Tampilkan / Sembunyikan Jumlah Suara">👁️</button>
+                </div>
+                <button type="button" class="btn-shimmer btn-primary" id="card-btn-${c.id}" onclick="castVote('${c.id}')">🗳️ Vote Video Ini</button>
+              </div>
+
+              <!-- BAR CHART PEROLEHAN SUARA DI BAWAH CARD -->
+              <div class="card-barchart-box">
+                <div class="card-bar-meta">
+                  <span id="card-bar-label-${c.id}">Perolehan Suara (Secret)</span>
+                  <span class="card-bar-pct" id="card-bar-pct-${c.id}">***</span>
+                </div>
+                <div class="card-bar-track">
+                  <div class="card-bar-fill secret-masked" id="card-bar-fill-${c.id}"></div>
+                </div>
+              </div>
             </div>
           </div>
         </article>
@@ -444,22 +461,134 @@ function renderVotingCards() {
     .join("");
 }
 
-function updateVoteCountsOnly() {
-  (appState.candidates || []).forEach(c => {
-    const el = document.getElementById("card-votes-" + c.id);
-    if (el) el.innerText = `🔥 ${c.votes || 0} Suara`;
+/* Memperbarui mode VIP/Partisipan, status Buka/Tutup, tombol, dan BarChart tanpa me-reload video */
+function syncVotingCardsState() {
+  const isClosed = appState.status === "CLOSED";
+  const isVipMode = appState.voterMode !== "PARTICIPANT_WITH_UNIT";
+
+  const voterBar = document.getElementById("voter-bar-container");
+  const unitGroup = document.getElementById("voter-unit-group");
+  const heroDesc = document.getElementById("hero-mode-desc");
+  const badge = document.getElementById("voter-status-badge");
+
+  if (voterBar && unitGroup) {
+    if (isVipMode) {
+      unitGroup.style.display = "none";
+      voterBar.classList.add("vip-single-col");
+    } else {
+      unitGroup.style.display = "flex";
+      voterBar.classList.remove("vip-single-col");
+    }
+  }
+
+  if (heroDesc) {
+    if (isClosed) {
+      heroDesc.innerHTML = `Sesi voting saat ini telah <strong>DITUTUP</strong> oleh panitia. Terima kasih atas partisipasi Anda!`;
+    } else if (isVipMode) {
+      heroDesc.innerHTML = `👔 <strong>Sesi Voting Jajaran Atasan / VIP</strong> — Tonton karya video di bawah, isi Nama Lengkap, lalu klik <strong>Vote Video Ini</strong>.`;
+    } else {
+      heroDesc.innerHTML = `👥 <strong>Sesi Voting Partisipan</strong> — Tonton karya tim favoritmu, isi Nama &amp; Divisi/Unit Kerja, lalu klik <strong>Vote Video Ini</strong>.`;
+    }
+  }
+
+  const devId = getDeviceId();
+  const myVotedId =
+    localStorage.getItem(APP_CONFIG.STORAGE_KEY_VOTED) ||
+    (myCloudVote && myCloudVote.candidateId) ||
+    (appState.voters && appState.voters[devId] && appState.voters[devId].candidateId) ||
+    "";
+
+  const voterNameVal = (document.getElementById("voter-name")?.value || "").trim();
+  const voterUnitVal = (document.getElementById("voter-unit")?.value || "").trim();
+  const isIdentityReady = isVipMode
+    ? voterNameVal.length > 0
+    : voterNameVal.length > 0 && voterUnitVal.length > 0;
+
+  if (badge) {
+    if (isClosed) {
+      badge.className = "vote-status-badge closed-lock";
+      badge.innerText = "🔒 Voting Ditutup Panitia";
+    } else if (myVotedId) {
+      badge.className = "vote-status-badge locked";
+      badge.innerText = "✅ Suara Kamu Sudah Masuk!";
+    } else if (!isIdentityReady) {
+      badge.className = "vote-status-badge locked";
+      badge.innerText = isVipMode ? "⚠️ Isi Nama Lengkap Dulu" : "⚠️ Isi Nama & Unit Kerja Dulu";
+    } else {
+      badge.className = "vote-status-badge";
+      badge.innerText = isVipMode ? "✅ Hak Suara VIP: Tersedia (1x)" : "✅ Hak Suara: Tersedia (1x)";
+    }
+  }
+
+  const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
+  const totalVotes = candidates.reduce((acc, item) => acc + (Number(item.votes) || 0), 0);
+
+  candidates.forEach(c => {
+    const v = Number(c.votes) || 0;
+    const pct = totalVotes > 0 ? Math.round((v / totalVotes) * 100) : 0;
+    const isRevealed = revealedSecretCards.has(c.id);
+    const isMyPick = myVotedId === c.id;
+
+    const cardEl = document.getElementById("video-card-" + c.id);
+    if (cardEl) {
+      cardEl.classList.toggle("voted-card", isMyPick);
+    }
+
+    const voteEl = document.getElementById("card-votes-" + c.id);
+    const eyeEl = document.getElementById("card-eye-" + c.id);
+    const barLabelEl = document.getElementById("card-bar-label-" + c.id);
+    const barPctEl = document.getElementById("card-bar-pct-" + c.id);
+    const barFillEl = document.getElementById("card-bar-fill-" + c.id);
+
+    if (voteEl) {
+      voteEl.innerText = isRevealed ? `🔥 ${v} Suara` : `🔥 *** Suara`;
+    }
+    if (eyeEl) {
+      eyeEl.innerText = isRevealed ? "🙈" : "👁️";
+      eyeEl.classList.toggle("revealed", isRevealed);
+      eyeEl.title = isRevealed ? "Sembunyikan jumlah suara" : "Tampilkan jumlah suara";
+    }
+    if (barLabelEl) {
+      barLabelEl.innerText = isRevealed ? `Perolehan: ${v} dari ${totalVotes} Suara` : `Perolehan Suara (Klik 👁️ untuk intip)`;
+    }
+    if (barPctEl) {
+      barPctEl.innerText = isRevealed ? `${pct}%` : "***";
+    }
+    if (barFillEl) {
+      if (isRevealed) {
+        barFillEl.classList.remove("secret-masked");
+        barFillEl.style.width = `${pct}%`;
+      } else {
+        barFillEl.classList.add("secret-masked");
+        barFillEl.style.width = "100%";
+      }
+    }
+
+    const btnEl = document.getElementById("card-btn-" + c.id);
+    if (btnEl) {
+      if (isMyPick) {
+        btnEl.className = "btn-shimmer btn-gold";
+        btnEl.disabled = true;
+        btnEl.innerText = "⭐ Pilihan Kamu";
+      } else if (isClosed) {
+        btnEl.className = "btn-shimmer btn-ghost";
+        btnEl.disabled = true;
+        btnEl.innerText = "🔒 Voting Ditutup";
+      } else if (myVotedId) {
+        btnEl.className = "btn-shimmer btn-ghost";
+        btnEl.disabled = true;
+        btnEl.innerText = "Terkunci";
+      } else if (!isIdentityReady) {
+        btnEl.className = "btn-shimmer btn-ghost";
+        btnEl.disabled = true;
+        btnEl.innerText = isVipMode ? "🔒 Isi Nama Dulu" : "🔒 Isi Nama & Unit Dulu";
+      } else {
+        btnEl.className = "btn-shimmer btn-primary";
+        btnEl.disabled = false;
+        btnEl.innerText = "🗳️ Vote Video Ini";
+      }
+    }
   });
-}
-
-function tiltCard(e, el) {
-  const rect = el.getBoundingClientRect();
-  const x = (e.clientX - rect.left) / rect.width - 0.5;
-  const y = (e.clientY - rect.top) / rect.height - 0.5;
-  el.style.transform = `perspective(900px) rotateY(${x * 5}deg) rotateX(${-y * 5}deg) translateY(-4px)`;
-}
-
-function resetTilt(el) {
-  el.style.transform = "perspective(900px) rotateY(0deg) rotateX(0deg) translateY(0)";
 }
 
 async function castVote(candidateId) {
@@ -468,14 +597,16 @@ async function castVote(candidateId) {
     return;
   }
 
+  const isVipMode = appState.voterMode !== "PARTICIPANT_WITH_UNIT";
   const name = document.getElementById("voter-name").value.trim();
-  const unit = document.getElementById("voter-unit").value.trim();
+  const unit = isVipMode ? "Jajaran Atasan / VIP" : document.getElementById("voter-unit").value.trim();
+
   if (!name) {
-    alert("Harap isi Nama Lengkap kamu terlebih dahulu sebelum memilih video!");
+    alert("Harap isi Nama Lengkap terlebih dahulu sebelum memilih video!");
     document.getElementById("voter-name").focus();
     return;
   }
-  if (!unit) {
+  if (!isVipMode && !unit) {
     alert("Harap isi Divisi / Unit Kerja kamu terlebih dahulu sebelum memilih video!");
     document.getElementById("voter-unit").focus();
     return;
@@ -489,10 +620,12 @@ async function castVote(candidateId) {
   const result = await submitVoteToBackend(name, unit, candidateId);
   if (!result.ok) {
     renderAll();
-    if (result.reason === "ALREADY_VOTED") {
+    if (result.reason === "CLOSED") {
+      alert("Maaf, waktu voting baru saja ditutup oleh panitia.");
+    } else if (result.reason === "ALREADY_VOTED") {
       alert("Suara dari perangkat ini sudah tercatat sebelumnya.");
     } else if (result.reason === "MISSING_IDENTITY") {
-      alert("Nama Lengkap dan Divisi / Unit Kerja wajib diisi terlebih dahulu.");
+      alert("Identitas wajib diisi terlebih dahulu.");
     } else {
       alert("Gagal mengirim suara ke server. Coba beberapa detik lagi.");
     }
@@ -559,9 +692,7 @@ async function handleSimulateVote() {
   const logMsg = await simulateVoteInBackend();
   if (!logMsg) return;
   spawnLiveToast(logMsg);
-  renderQuickCount();
-  updateVoteCountsOnly();
-  if (typeof renderAuditLogTable === "function") renderAuditLogTable();
+  renderAll();
 }
 
 function openQrModal() {
@@ -587,13 +718,13 @@ function toggleFullscreen() {
 function startWinnerReveal() {
   const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
   if (candidates.length === 0) {
-    alert("Belum ada video peserta yang dimuat dari server! Pastikan server sudah terhubung (status hijau) sebelum membuka Reveal Pemenang.");
+    alert("Belum ada video peserta yang dimuat dari server!");
     return;
   }
 
   const totalVotes = candidates.reduce((acc, item) => acc + (Number(item.votes) || 0), 0);
   if (totalVotes <= 0) {
-    alert("Belum ada suara yang masuk (Total: 0 Suara)! Minimal harus ada 1 suara masuk sebelum mengumumkan pemenang.");
+    alert("Belum ada suara yang masuk (Total: 0 Suara)!");
     return;
   }
 
@@ -646,6 +777,50 @@ function startWinnerReveal() {
   }, 950);
 }
 
+/* Render status tombol 3 Mode Kontrol Akses Admin */
+function renderAdminAccessControls() {
+  const badge = document.getElementById("admin-active-mode-badge");
+  const btnVip = document.getElementById("btn-mode-vip");
+  const btnPart = document.getElementById("btn-mode-participant");
+  const btnClosed = document.getElementById("btn-mode-closed");
+  if (!badge || !btnVip || !btnPart || !btnClosed) return;
+
+  const isClosed = appState.status === "CLOSED";
+  const isVipMode = appState.voterMode !== "PARTICIPANT_WITH_UNIT";
+
+  btnVip.classList.toggle("active-mode", !isClosed && isVipMode);
+  btnPart.classList.toggle("active-mode", !isClosed && !isVipMode);
+  btnClosed.classList.toggle("active-mode", isClosed);
+
+  if (isClosed) {
+    badge.className = "access-live-badge is-closed";
+    badge.innerText = "🔴 STATUS SAAT INI: VOTING DITUTUP";
+  } else if (isVipMode) {
+    badge.className = "access-live-badge";
+    badge.innerText = "🟢 AKTIF: SESI ATASAN / VIP (TANPA UNIT)";
+  } else {
+    badge.className = "access-live-badge";
+    badge.innerText = "🟢 AKTIF: SESI PARTISIPAN (WAJIB UNIT)";
+  }
+}
+
+async function handleSetVotingAccess(status, voterMode) {
+  if (!isAdminUnlocked) return;
+  const res = await setVotingConfigOnServer(status, voterMode);
+  if (res.ok) {
+    renderAll();
+    const msg =
+      status === "CLOSED"
+        ? "🔒 Voting berhasil DITUTUP! Seluruh tombol vote peserta kini terkunci."
+        : voterMode === "VIP_NO_UNIT"
+        ? "👔 Sesi Jajaran Atasan / VIP DIBUKA (Tanpa kolom Unit Kerja)."
+        : "👥 Sesi Partisipan DIBUKA (Kolom Unit Kerja wajib diisi).";
+    spawnLiveToast(msg);
+  } else {
+    alert("Gagal mengubah mode voting di server. Periksa koneksi server.");
+  }
+}
+
 async function verifyAdminPin() {
   const val = document.getElementById("admin-pin-input").value.trim();
   if (!val) {
@@ -660,12 +835,10 @@ async function verifyAdminPin() {
     document.getElementById("admin-login-box").style.display = "none";
     document.getElementById("admin-dashboard").style.display = "block";
     document.getElementById("btn-sim-vote").style.display = "inline-flex";
-    document.getElementById("btn-toggle-voting").innerText =
-      appState.status === "OPEN" ? "Status Voting: BUKA (Klik untuk Tutup)" : "Status Voting: DITUTUP (Klik untuk Buka)";
+
     const ok = await pullFromCloud();
     updateSyncLabels(ok);
-    renderAdminCandidates();
-    if (typeof renderAuditLogTable === "function") renderAuditLogTable();
+    renderAll();
   } else if (res.reason === "LOCKED_TEMP") {
     alert("Terlalu banyak percobaan salah! Tunggu 1 menit sebelum mencoba kembali.");
   } else if (res.reason === "API_NOT_FOUND") {
@@ -673,7 +846,7 @@ async function verifyAdminPin() {
   } else if (res.reason === "SERVER_ERROR") {
     alert("Terjadi gangguan server: " + (res.detail || "Periksa pengaturan Vercel."));
   } else {
-    alert("PIN salah! Pastikan kamu memasukkan nilai ADMIN_PIN yang tersimpan di Vercel (lalu sudah di-Redeploy).");
+    alert("PIN salah! Pastikan kamu memasukkan nilai ADMIN_PIN yang tersimpan di Vercel.");
   }
 }
 
@@ -695,14 +868,6 @@ async function handleConnectFirebase() {
   alert(ok ? "Sinkronisasi server berhasil!" : `Gagal terhubung: ${lastServerError || "Periksa NPOINT_URL di Vercel."}`);
 }
 
-async function handleToggleVoting() {
-  appState.status = appState.status === "OPEN" ? "CLOSED" : "OPEN";
-  document.getElementById("btn-toggle-voting").innerText =
-    appState.status === "OPEN" ? "Status Voting: BUKA (Klik untuk Tutup)" : "Status Voting: DITUTUP (Klik untuk Buka)";
-  await pushToCloud();
-  renderAll();
-}
-
 async function handleAddCandidate() {
   const title = document.getElementById("new-vid-title").value.trim();
   const team = document.getElementById("new-vid-team").value.trim() || "Tim BCA Serang";
@@ -713,31 +878,30 @@ async function handleAddCandidate() {
     return;
   }
 
-  appState.candidates.push({
-    id: "vid_" + Date.now(),
-    title,
-    team,
-    url,
-    votes: 0
-  });
-
-  document.getElementById("new-vid-title").value = "";
-  document.getElementById("new-vid-team").value = "";
-  document.getElementById("new-vid-url").value = "";
-
-  await pushToCloud();
-  renderAll();
+  const res = await addCandidateOnServer(title, team, url);
+  if (res.ok) {
+    document.getElementById("new-vid-title").value = "";
+    document.getElementById("new-vid-team").value = "";
+    document.getElementById("new-vid-url").value = "";
+    renderAll();
+  } else {
+    alert("Gagal menambah video ke server.");
+  }
 }
 
 async function handleDeleteCandidate(id) {
   if (!confirm("Hapus video peserta ini dari daftar lomba?")) return;
-  appState.candidates = appState.candidates.filter(c => c.id !== id);
-  await pushToCloud();
-  renderAll();
+  const res = await deleteCandidateOnServer(id);
+  if (res.ok) {
+    renderAll();
+  } else {
+    alert("Gagal menghapus video dari server.");
+  }
 }
 
 function renderAdminCandidates() {
   const box = document.getElementById("admin-candidate-list");
+  if (!box) return;
   box.innerHTML = (appState.candidates || [])
     .map(
       (c, i) => `
@@ -754,15 +918,14 @@ function renderAdminCandidates() {
 }
 
 async function handleResetVotes() {
-  if (!confirm("Bersihkan semua suara uji coba menjadi 0 dan buka kunci voting?")) return;
-  appState.candidates.forEach(c => (c.votes = 0));
-  appState.voters = {};
-  appState.recentLogs = [];
-  myCloudVote = null;
-  localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
-  await pushToCloud();
-  renderAll();
-  alert("Seluruh suara dan riwayat uji coba berhasil dibersihkan ke 0!");
+  if (!confirm("Bersihkan semua suara uji coba menjadi 0 dan hapus riwayat pemilih?")) return;
+  const ok = await resetVotesOnServer();
+  if (ok) {
+    renderAll();
+    alert("Seluruh suara dan riwayat pemilih berhasil dibersihkan ke 0!");
+  } else {
+    alert("Gagal mereset suara di server.");
+  }
 }
 
 function exportCsv() {
@@ -841,11 +1004,15 @@ async function bootstrapApp() {
     updateSyncLabels(updated);
     if (updated) {
       checkNewLiveToast();
+      renderVotingCardsStructure();
+      syncVotingCardsState();
       renderQuickCount();
-      updateVoteCountsOnly();
-      renderVotingCards();
-      if (isAdminUnlocked && typeof renderAuditLogTable === "function") {
-        renderAuditLogTable();
+      if (isAdminUnlocked) {
+        renderAdminAccessControls();
+        renderAdminCandidates();
+        if (typeof renderAuditLogTable === "function") {
+          renderAuditLogTable();
+        }
       }
     }
   }, 2500);
