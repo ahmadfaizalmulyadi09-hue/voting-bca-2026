@@ -1,7 +1,6 @@
 /* ============================================================================
    ADMIN AUDIT LOG MODULE (audit.js)
    BCA KCU Serang — Year-End Celebration 2026
-   Pure Logic Module: Real-time table rendering, search/filter, void vote, CSV.
    ============================================================================ */
 
 const AuditLogModule = (() => {
@@ -25,11 +24,24 @@ const AuditLogModule = (() => {
     });
   }
 
-  function getCandidateMap() {
+  /* Deteksi sederhana nama asal-asalan (terlalu pendek, tanpa vokal, atau huruf berulang) */
+  function isSuspectName(name) {
+    const clean = String(name || "").trim();
+    if (clean.length < 3) return true;
+    if (!/[aiueoAIUEO]/.test(clean)) return true;
+    if (/(.)\1{3,}/.test(clean)) return true;
+    return false;
+  }
+
+  function getCandidateMetaMap() {
     const map = {};
+    const colors = ["badge-cyan", "badge-gold", "badge-green"];
     const list = (typeof appState !== "undefined" && Array.isArray(appState.candidates)) ? appState.candidates : [];
     list.forEach((c, idx) => {
-      map[c.id] = `#0${idx + 1} — ${c.title}`;
+      map[c.id] = {
+        label: `#0${idx + 1} ${c.title}`,
+        colorClass: colors[idx % colors.length]
+      };
     });
     return map;
   }
@@ -55,7 +67,7 @@ const AuditLogModule = (() => {
     }
 
     const votersObj = (typeof appState !== "undefined" && appState.voters) ? appState.voters : {};
-    const candMap = getCandidateMap();
+    const candMap = getCandidateMetaMap();
 
     const entries = Object.entries(votersObj).map(([devId, info]) => ({
       devId,
@@ -66,9 +78,6 @@ const AuditLogModule = (() => {
     }));
 
     entries.sort((a, b) => b.ts - a.ts);
-    if (countBadge) {
-      countBadge.innerText = `Total: ${entries.length} Pemilih`;
-    }
 
     const selectedCand = filterSelect.value || "ALL";
     const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
@@ -83,6 +92,10 @@ const AuditLogModule = (() => {
       return okCand && okQuery;
     });
 
+    if (countBadge) {
+      countBadge.innerText = `Menampilkan ${filtered.length} dari ${entries.length} Suara`;
+    }
+
     if (filtered.length === 0) {
       tbody.innerHTML = `
         <tr>
@@ -96,15 +109,18 @@ const AuditLogModule = (() => {
 
     tbody.innerHTML = filtered
       .map((row, idx) => {
-        const choiceLabel = candMap[row.candidateId] || row.candidateId || "Video Terhapus";
-        const shortDev = row.devId.length > 14 ? row.devId.slice(0, 14) + "…" : row.devId;
+        const meta = candMap[row.candidateId] || { label: row.candidateId || "Video Terhapus", colorClass: "badge-gold" };
+        const shortDev = row.devId.length > 12 ? row.devId.slice(0, 12) : row.devId;
+        const suspect = isSuspectName(row.name);
+        const suspectTag = suspect ? `<span class="audit-suspect-tag">Terindikasi Asal</span>` : "";
+
         return `
-          <tr>
+          <tr class="${suspect ? "audit-row-suspect" : ""}">
             <td>${idx + 1}</td>
             <td>${esc(formatTime(row.ts))}</td>
-            <td><strong style="color:#fff;">${esc(row.name)}</strong></td>
+            <td><strong style="color:#fff;">${esc(row.name)}</strong> ${suspectTag}</td>
             <td>${esc(row.unit)}</td>
-            <td><span class="audit-choice-badge">${esc(choiceLabel)}</span></td>
+            <td><span class="audit-choice-badge ${meta.colorClass}">${esc(meta.label)}</span></td>
             <td><span class="audit-dev-code" title="${esc(row.devId)}">${esc(shortDev)}</span></td>
             <td>
               <button type="button" class="btn-shimmer btn-pink btn-void-sm" data-void-dev="${esc(row.devId)}">
@@ -118,8 +134,7 @@ const AuditLogModule = (() => {
 
     tbody.querySelectorAll("[data-void-dev]").forEach(btn => {
       btn.addEventListener("click", () => {
-        const targetId = btn.getAttribute("data-void-dev");
-        handleVoid(targetId);
+        handleVoid(btn.getAttribute("data-void-dev"));
       });
     });
   }
@@ -159,7 +174,7 @@ const AuditLogModule = (() => {
   function exportCsv() {
     if (typeof isAdminUnlocked === "undefined" || !isAdminUnlocked) return;
     const votersObj = (typeof appState !== "undefined" && appState.voters) ? appState.voters : {};
-    const candMap = getCandidateMap();
+    const candMap = getCandidateMetaMap();
 
     const entries = Object.entries(votersObj)
       .map(([devId, info]) => ({
@@ -173,13 +188,13 @@ const AuditLogModule = (() => {
 
     const rows = [["No", "Waktu Vote", "Nama Lengkap Pemilih", "Divisi / Unit", "Video yang Dipilih", "ID Perangkat"]];
     entries.forEach((row, idx) => {
-      const choiceLabel = candMap[row.candidateId] || row.candidateId || "-";
+      const meta = candMap[row.candidateId] || { label: row.candidateId || "-" };
       rows.push([
         idx + 1,
         `"${formatTime(row.ts)}"`,
         `"${row.name.replace(/"/g, '""')}"`,
         `"${row.unit.replace(/"/g, '""')}"`,
-        `"${choiceLabel.replace(/"/g, '""')}"`,
+        `"${meta.label.replace(/"/g, '""')}"`,
         `"${row.devId}"`
       ]);
     });
