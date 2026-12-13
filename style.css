@@ -1,6 +1,6 @@
 /* ============================================================================
    BCA KCU SERANG — YEAR-END CELEBRATION 2026 (80s RETRO EDITION)
-   Complete Stylesheet (Voting Booth + Live Quick Count + Admin Audit Log)
+   Complete Stylesheet (Voting Booth + Secret BarChart + 3-Mode Access + Audit)
    ============================================================================ */
 
 :root {
@@ -237,6 +237,10 @@ body {
   backdrop-filter: blur(12px);
 }
 
+.voter-bar.vip-single-col {
+  grid-template-columns: 1fr auto;
+}
+
 .field-group {
   display: flex;
   flex-direction: column;
@@ -290,6 +294,12 @@ body {
   color: var(--bca-gold);
 }
 
+.vote-status-badge.closed-lock {
+  background: rgba(225, 29, 72, 0.18);
+  border-color: rgba(255, 42, 133, 0.5);
+  color: #fda4af;
+}
+
 /* ============================================================================
    BUTTONS
    ============================================================================ */
@@ -329,6 +339,12 @@ body {
   box-shadow: 0 6px 18px rgba(245, 158, 11, 0.35);
 }
 
+.btn-cyan {
+  background: linear-gradient(135deg, #06b6d4, #22d3ee);
+  color: #04091a;
+  box-shadow: 0 6px 18px rgba(34, 211, 238, 0.35);
+}
+
 .btn-pink {
   background: linear-gradient(135deg, #e11d48, #ff2a85);
   color: #ffffff;
@@ -357,7 +373,7 @@ body {
 }
 
 /* ============================================================================
-   VIDEO CANDIDATE GRID & CARDS
+   VIDEO CANDIDATE GRID, SECRET VOTE EYE TOGGLE & CARD BAR CHART
    ============================================================================ */
 .video-grid {
   display: grid;
@@ -371,7 +387,7 @@ body {
   background: var(--bca-card);
   border: 1px solid var(--border-glass);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
-  transition: transform 0.2s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
   display: flex;
   flex-direction: column;
 }
@@ -425,6 +441,27 @@ body {
   font-size: 11px;
   font-weight: 900;
   letter-spacing: 0.5px;
+  pointer-events: none;
+}
+
+.video-ext-link {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: rgba(4, 9, 26, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.video-ext-link:hover {
+  border-color: var(--neon-cyan);
+  color: var(--neon-cyan);
 }
 
 .card-body {
@@ -432,7 +469,7 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
   flex: 1;
 }
 
@@ -452,9 +489,15 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.secret-vote-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .vote-counter-pill {
@@ -465,6 +508,79 @@ body {
   color: #fda4af;
   font-size: 12px;
   font-weight: 800;
+  letter-spacing: 0.3px;
+}
+
+.btn-eye-toggle {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 240, 255, 0.35);
+  background: rgba(0, 240, 255, 0.1);
+  color: var(--neon-cyan);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-eye-toggle:hover {
+  background: rgba(0, 240, 255, 0.24);
+  transform: scale(1.08);
+}
+
+.btn-eye-toggle.revealed {
+  border-color: rgba(245, 184, 65, 0.55);
+  background: rgba(245, 184, 65, 0.18);
+  color: var(--bca-gold);
+}
+
+/* Mini Bar Chart di bawah kartu video */
+.card-barchart-box {
+  padding-top: 6px;
+}
+
+.card-bar-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.card-bar-pct {
+  color: var(--neon-cyan);
+  font-weight: 800;
+}
+
+.card-bar-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.card-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--neon-cyan), var(--neon-pink));
+  transition: width 0.45s ease;
+}
+
+.card-bar-fill.secret-masked {
+  width: 100% !important;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.07),
+    rgba(255, 255, 255, 0.07) 8px,
+    rgba(0, 240, 255, 0.09) 8px,
+    rgba(0, 240, 255, 0.09) 16px
+  );
 }
 
 /* ============================================================================
@@ -618,7 +734,7 @@ body {
 }
 
 /* ============================================================================
-   ADMIN PANEL
+   ADMIN PANEL & 3-MODE VOTING ACCESS CONTROL
    ============================================================================ */
 .admin-card {
   padding: 22px 24px;
@@ -633,6 +749,85 @@ body {
   font-weight: 800;
   color: #ffffff;
   margin-bottom: 10px;
+}
+
+.admin-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+.access-control-card {
+  border-color: rgba(0, 240, 255, 0.3);
+}
+
+.access-live-badge {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #4ade80;
+}
+
+.access-live-badge.is-closed {
+  background: rgba(225, 29, 72, 0.18);
+  border-color: rgba(255, 42, 133, 0.5);
+  color: #fda4af;
+}
+
+.mode-selector-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.mode-option-btn {
+  text-align: left;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(4, 9, 26, 0.72);
+  color: #e2e8f0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: all 0.2s ease;
+}
+
+.mode-option-btn:hover {
+  border-color: rgba(0, 240, 255, 0.45);
+  background: rgba(0, 91, 170, 0.2);
+}
+
+.mode-option-btn.active-mode {
+  border: 2px solid var(--neon-cyan);
+  background: linear-gradient(135deg, rgba(0, 91, 170, 0.35), rgba(0, 240, 255, 0.12));
+  box-shadow: 0 0 22px rgba(0, 240, 255, 0.2);
+}
+
+.mode-option-btn.mode-close-btn.active-mode {
+  border: 2px solid var(--neon-pink);
+  background: linear-gradient(135deg, rgba(225, 29, 72, 0.32), rgba(255, 42, 133, 0.14));
+  box-shadow: 0 0 22px rgba(255, 42, 133, 0.24);
+}
+
+.mode-icon {
+  font-size: 22px;
+}
+
+.mode-option-btn strong {
+  font-size: 14px;
+  color: #ffffff;
+}
+
+.mode-option-btn small {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
 }
 
 .admin-login-card {
@@ -706,11 +901,35 @@ body {
 }
 
 /* ============================================================================
-   AUDIT LOG TABLE (ADMIN ONLY — STYLED FOR audit.js)
+   AUDIT LOG TABLE (ADMIN ONLY)
    ============================================================================ */
 #bca-audit-card {
   border-color: rgba(0, 240, 255, 0.25);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+}
+
+.audit-new-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  background: rgba(0, 240, 255, 0.16);
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  color: var(--neon-cyan);
+  vertical-align: middle;
+}
+
+.audit-legacy-banner {
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(245, 184, 65, 0.12);
+  border: 1px solid rgba(245, 184, 65, 0.35);
+  color: #fde68a;
+  font-size: 12.5px;
 }
 
 .audit-header-row {
@@ -753,7 +972,7 @@ body {
   border-collapse: collapse;
   font-size: 13px;
   text-align: left;
-  min-width: 700px;
+  min-width: 720px;
 }
 
 .audit-table th {
@@ -778,6 +997,33 @@ body {
   background: rgba(255, 255, 255, 0.04);
 }
 
+.audit-vip-pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(245, 184, 65, 0.18);
+  border: 1px solid rgba(245, 184, 65, 0.45);
+  color: #fbbf24;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.audit-suspect-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fbbf24;
+}
+
+.audit-row-suspect {
+  background: rgba(225, 29, 72, 0.08);
+}
+
 .audit-choice-badge {
   display: inline-block;
   padding: 4px 10px;
@@ -787,6 +1033,24 @@ body {
   color: var(--bca-gold);
   font-weight: 700;
   font-size: 12px;
+}
+
+.audit-choice-badge.badge-cyan {
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #38bdf8;
+}
+
+.audit-choice-badge.badge-gold {
+  background: rgba(245, 184, 65, 0.16);
+  border-color: rgba(245, 184, 65, 0.45);
+  color: #fbbf24;
+}
+
+.audit-choice-badge.badge-green {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #34d399;
 }
 
 .audit-dev-code {
@@ -935,69 +1199,11 @@ body {
    RESPONSIVE MOBILE & TABLET
    ============================================================================ */
 @media (max-width: 820px) {
-  .voter-bar {
-    grid-template-columns: 1fr;
-  }
-
-  .audit-toolbar {
-    grid-template-columns: 1fr;
-  }
-
-   /* Tambahan Visual Preview untuk Audit Log */
-.audit-new-tag {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 0.5px;
-  background: rgba(0, 240, 255, 0.16);
-  border: 1px solid rgba(0, 240, 255, 0.45);
-  color: var(--neon-cyan);
-  vertical-align: middle;
-}
-
-.audit-suspect-tag {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  font-size: 10px;
-  font-weight: 800;
-  background: rgba(245, 158, 11, 0.22);
-  border: 1px solid rgba(245, 158, 11, 0.5);
-  color: #fbbf24;
-}
-
-.audit-row-suspect {
-  background: rgba(225, 29, 72, 0.08);
-}
-
-.audit-choice-badge.badge-cyan {
-  background: rgba(14, 165, 233, 0.16);
-  border-color: rgba(56, 189, 248, 0.45);
-  color: #38bdf8;
-}
-
-.audit-choice-badge.badge-gold {
-  background: rgba(245, 184, 65, 0.16);
-  border-color: rgba(245, 184, 65, 0.45);
-  color: #fbbf24;
-}
-
-.audit-choice-badge.badge-green {
-  background: rgba(16, 185, 129, 0.16);
-  border-color: rgba(52, 211, 153, 0.45);
-  color: #34d399;
-}
-
-.btn-cyan {
-  background: linear-gradient(135deg, #06b6d4, #22d3ee);
-  color: #04091a;
-  box-shadow: 0 6px 18px rgba(34, 211, 238, 0.35);
-}
-
+  .voter-bar,
+  .voter-bar.vip-single-col,
+  .admin-two-col,
+  .mode-selector-grid,
+  .audit-toolbar,
   .video-grid {
     grid-template-columns: 1fr;
   }
