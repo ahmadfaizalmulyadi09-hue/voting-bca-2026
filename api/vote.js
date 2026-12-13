@@ -76,6 +76,18 @@ function pruneAndMergeSessions(persistedSessions, currentSid, now) {
   return merged;
 }
 
+function sanitizeStateForClient(state, isAdmin, requesterDevId) {
+  const allVoters = state.voters || {};
+  const myVote = requesterDevId && allVoters[requesterDevId] ? allVoters[requesterDevId] : null;
+  return {
+    status: state.status || "OPEN",
+    candidates: state.candidates || [],
+    voters: isAdmin ? allVoters : {},
+    recentLogs: Array.isArray(state.recentLogs) ? state.recentLogs : [],
+    activeSessions: {}
+  };
+}
+
 module.exports = async function handler(req, res) {
   const dbUrl = normalizeNpointUrl(process.env.NPOINT_URL);
   const adminPin = String(process.env.ADMIN_PIN || "2026").trim();
@@ -173,8 +185,38 @@ module.exports = async function handler(req, res) {
 
         return res.status(200).json({
           ok: true,
-          state,
+          state: sanitizeStateForClient(state, false, devId),
+          myVote: state.voters[devId],
           logMsg,
+          onlineCount: Math.max(1, Object.keys(state.activeSessions || {}).length)
+        });
+      }
+
+      if (action === "void_vote") {
+        if (String(pin || "").trim() !== adminPin) {
+          return res.status(401).json({ ok: false, reason: "INVALID_PIN" });
+        }
+        const targetDevId = String((payload && payload.devId) || "").trim();
+        if (!targetDevId || !state.voters[targetDevId]) {
+          return res.status(404).json({ ok: false, reason: "VOTER_NOT_FOUND" });
+        }
+
+        const removedVoter = state.voters[targetDevId];
+        const targetCand = state.candidates.find(c => c.id === removedVoter.candidateId);
+        if (targetCand && Number(targetCand.votes) > 0) {
+          targetCand.votes = Number(targetCand.votes) - 1;
+        }
+        delete state.voters[targetDevId];
+
+        await fetch(dbUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(state)
+        });
+
+        return res.status(200).json({
+          ok: true,
+          state: sanitizeStateForClient(state, true, ""),
           onlineCount: Math.max(1, Object.keys(state.activeSessions || {}).length)
         });
       }
@@ -192,7 +234,7 @@ module.exports = async function handler(req, res) {
         });
         return res.status(200).json({
           ok: true,
-          state: nextState,
+          state: sanitizeStateForClient(nextState, true, ""),
           onlineCount: Math.max(1, Object.keys(nextState.activeSessions).length)
         });
       }
@@ -206,6 +248,10 @@ module.exports = async function handler(req, res) {
       }
 
       const sid = (req.query && req.query.sid) || "";
+      const devId = (req.query && req.query.devId) || "";
+      const reqPin = String((req.query && req.query.pin) || "").trim();
+      const isAdmin = reqPin !== "" && reqPin === adminPin;
+
       const now = Date.now();
       const dbRes = await fetch(`${dbUrl}?t=${now}`);
       if (!dbRes.ok) {
@@ -223,7 +269,8 @@ module.exports = async function handler(req, res) {
         });
         return res.status(200).json({
           ok: true,
-          state: initState,
+          state: sanitizeStateForClient(initState, isAdmin, devId),
+          myVote: null,
           onlineCount: Math.max(1, Object.keys(initState.activeSessions).length)
         });
       }
@@ -250,9 +297,12 @@ module.exports = async function handler(req, res) {
         }).catch(() => {});
       }
 
+      const myVote = devId && cleanState.voters[devId] ? cleanState.voters[devId] : null;
+
       return res.status(200).json({
         ok: true,
-        state: cleanState,
+        state: sanitizeStateForClient(cleanState, isAdmin, devId),
+        myVote,
         onlineCount: Math.max(1, Object.keys(mergedSessions).length)
       });
     }
