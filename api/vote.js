@@ -59,6 +59,34 @@ function buildSupabaseHeaders(key, extra = {}) {
   return headers;
 }
 
+function parseDeviceInfo(uaRaw) {
+  const ua = String(uaRaw || "").trim();
+  if (!ua) return "Tidak Diketahui";
+
+  if (/curl|python|node-fetch|axios|wget|postman|insomnia|bot|spider|headless/i.test(ua)) {
+    return "Script / Bot";
+  }
+
+  let device = "Perangkat Lain";
+  if (/iPhone/i.test(ua)) device = "iPhone";
+  else if (/iPad/i.test(ua)) device = "iPad";
+  else if (/Android/i.test(ua)) device = /Mobile/i.test(ua) ? "Android" : "Android Tablet";
+  else if (/Windows/i.test(ua)) device = "Windows (PC)";
+  else if (/Macintosh|Mac OS X/i.test(ua)) device = "Mac (PC)";
+  else if (/CrOS/i.test(ua)) device = "Chromebook";
+  else if (/Linux/i.test(ua)) device = "Linux (PC)";
+
+  let browser = "Browser";
+  if (/SamsungBrowser/i.test(ua)) browser = "Samsung Internet";
+  else if (/EdgA|EdgiOS|Edg\//i.test(ua)) browser = "Edge";
+  else if (/OPR\/|OPiOS|Opera/i.test(ua)) browser = "Opera";
+  else if (/FxiOS|Firefox\//i.test(ua)) browser = "Firefox";
+  else if (/CriOS|Chrome\//i.test(ua)) browser = /; wv\)/i.test(ua) ? "In-App WebView" : "Chrome";
+  else if (/Safari\//i.test(ua) && !/Chrome|CriOS|Android/i.test(ua)) browser = "Safari";
+
+  return `${device} • ${browser}`.slice(0, 60);
+}
+
 function parseStatusAndMode(rawData) {
   const rawStatus = String((rawData && rawData.status) || "OPEN:VIP").toUpperCase();
   const isClosed = rawStatus.startsWith("CLOSED");
@@ -262,7 +290,8 @@ module.exports = async function handler(req, res) {
 
   const sb = getSupabaseConfig();
   const adminPin = cleanEnvString(process.env.ADMIN_PIN) || "2026";
-  const clientIp = String(req.headers["x-forwarded-for"] || "unknown").split(",")[0].trim();
+  const clientIp = String(req.headers["x-forwarded-for"] || "unknown").split(",")[0].trim().slice(0, 64);
+  const clientDeviceInfo = parseDeviceInfo(req.headers["user-agent"]);
 
   try {
     if (req.method === "POST") {
@@ -325,7 +354,9 @@ module.exports = async function handler(req, res) {
           p_log_msg_vip: logMsgVip,
           p_log_msg_part: logMsgPart,
           p_ts: now,
-          p_default_state: buildDefaultDbDoc()
+          p_default_state: buildDefaultDbDoc(),
+          p_ip: clientIp,
+          p_device_info: clientDeviceInfo
         });
 
         if (!rpc.ok) {
@@ -334,7 +365,7 @@ module.exports = async function handler(req, res) {
 
         const result = rpc.data || {};
         if (!result.ok) {
-          const code = result.reason === "CLOSED" ? 403 : result.reason === "ALREADY_VOTED" ? 409 : result.reason === "NOT_FOUND" ? 404 : 400;
+          const code = result.reason === "CLOSED" ? 403 : (result.reason === "ALREADY_VOTED" || result.reason === "DUPLICATE_IDENTITY") ? 409 : result.reason === "NOT_FOUND" ? 404 : 400;
           return res.status(code).json({
             ok: false,
             reason: result.reason || "VOTE_REJECTED",
@@ -397,7 +428,9 @@ module.exports = async function handler(req, res) {
           p_log_msg_vip: logMsgVip,
           p_log_msg_part: logMsgPart,
           p_ts: now,
-          p_default_state: buildDefaultDbDoc()
+          p_default_state: buildDefaultDbDoc(),
+          p_ip: "SIMULASI",
+          p_device_info: "Simulasi Admin"
         });
 
         if (!rpc.ok || !rpc.data || !rpc.data.ok) {
