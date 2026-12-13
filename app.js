@@ -289,7 +289,7 @@ function switchView(view) {
   if (view === "qc") renderQuickCount();
   if (view === "admin" && isAdminUnlocked) {
     renderAdminCandidates();
-    renderAuditLogTable();
+    if (typeof renderAuditLogTable === "function") renderAuditLogTable();
   }
 }
 
@@ -317,6 +317,7 @@ function sanitizeSecretToastText(rawText) {
 
 function spawnLiveToast(text) {
   const stack = document.getElementById("live-toast-stack");
+  if (!stack) return;
   const item = document.createElement("div");
   const safeMsg = sanitizeSecretToastText(text);
   item.className = "live-toast";
@@ -365,7 +366,7 @@ function renderAll() {
   renderQuickCount();
   if (isAdminUnlocked) {
     renderAdminCandidates();
-    renderAuditLogTable();
+    if (typeof renderAuditLogTable === "function") renderAuditLogTable();
   }
 }
 
@@ -412,13 +413,13 @@ function renderVotingCards() {
       const isMyPick = myVotedId === c.id;
       let btnHtml = "";
       if (isMyPick) {
-        btnHtml = `<button class="btn-shimmer btn-gold" disabled>⭐ Pilihan Kamu</button>`;
+        btnHtml = `<button type="button" class="btn-shimmer btn-gold" disabled>⭐ Pilihan Kamu</button>`;
       } else if (myVotedId || appState.status === "CLOSED") {
-        btnHtml = `<button class="btn-shimmer btn-ghost" disabled>Terkunci</button>`;
+        btnHtml = `<button type="button" class="btn-shimmer btn-ghost" disabled>Terkunci</button>`;
       } else if (!isIdentityReady) {
-        btnHtml = `<button class="btn-shimmer btn-ghost" disabled title="Wajib isi Nama Lengkap dan Divisi / Unit Kerja terlebih dahulu">🔒 Isi Nama &amp; Unit Dulu</button>`;
+        btnHtml = `<button type="button" class="btn-shimmer btn-ghost" disabled title="Wajib isi Nama Lengkap dan Divisi / Unit Kerja terlebih dahulu">🔒 Isi Nama &amp; Unit Dulu</button>`;
       } else {
-        btnHtml = `<button class="btn-shimmer btn-primary" onclick="castVote('${c.id}')">🗳️ Vote Video Ini</button>`;
+        btnHtml = `<button type="button" class="btn-shimmer btn-primary" onclick="castVote('${c.id}')">🗳️ Vote Video Ini</button>`;
       }
 
       return `
@@ -560,7 +561,7 @@ async function handleSimulateVote() {
   spawnLiveToast(logMsg);
   renderQuickCount();
   updateVoteCountsOnly();
-  renderAuditLogTable();
+  if (typeof renderAuditLogTable === "function") renderAuditLogTable();
 }
 
 function openQrModal() {
@@ -639,7 +640,7 @@ function startWinnerReveal() {
             )
             .join("")}
         </div>
-        <button class="btn-shimmer btn-primary full-width" onclick="document.getElementById('reveal-modal').style.display='none'">Tutup Panggung Pemenang</button>
+        <button type="button" class="btn-shimmer btn-primary full-width" onclick="document.getElementById('reveal-modal').style.display='none'">Tutup Panggung Pemenang</button>
       `;
     }
   }, 950);
@@ -664,7 +665,7 @@ async function verifyAdminPin() {
     const ok = await pullFromCloud();
     updateSyncLabels(ok);
     renderAdminCandidates();
-    renderAuditLogTable();
+    if (typeof renderAuditLogTable === "function") renderAuditLogTable();
   } else if (res.reason === "LOCKED_TEMP") {
     alert("Terlalu banyak percobaan salah! Tunggu 1 menit sebelum mencoba kembali.");
   } else if (res.reason === "API_NOT_FOUND") {
@@ -745,163 +746,11 @@ function renderAdminCandidates() {
           <strong style="color:#fff;">#${i + 1} ${escapeHtml(c.title)}</strong>
           <div style="font-size:12px; color:#94a3b8;">${escapeHtml(c.team)} • <span style="color:var(--neon-cyan);">${c.votes || 0} Suara</span></div>
         </div>
-        <button class="btn-shimmer btn-pink btn-delete-sm" onclick="handleDeleteCandidate('${c.id}')">Hapus</button>
+        <button type="button" class="btn-shimmer btn-pink btn-delete-sm" onclick="handleDeleteCandidate('${c.id}')">Hapus</button>
       </div>
     `
     )
     .join("");
-}
-
-/* ============================================================================
-   AUDIT LOG PEMILIH REALTIME (ADMIN ONLY)
-   ============================================================================ */
-function formatVoteTime(ts) {
-  const num = Number(ts);
-  if (!num) return "-";
-  const d = new Date(num);
-  return d.toLocaleTimeString("id-ID", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  });
-}
-
-function getCandidateTitleMap() {
-  const map = {};
-  (appState.candidates || []).forEach((c, idx) => {
-    map[c.id] = `#0${idx + 1} — ${c.title}`;
-  });
-  return map;
-}
-
-function renderAuditLogTable() {
-  if (!isAdminUnlocked) return;
-  const tbody = document.getElementById("audit-table-body");
-  const countBadge = document.getElementById("audit-voter-count");
-  const filterSelect = document.getElementById("audit-filter-candidate");
-  const searchInput = document.getElementById("audit-search-input");
-  if (!tbody || !filterSelect) return;
-
-  const currentFilter = filterSelect.value || "ALL";
-  const optionsHtml = ['<option value="ALL">Semua Video Kandidat</option>']
-    .concat(
-      (appState.candidates || []).map(
-        (c, i) => `<option value="${escapeHtml(c.id)}">#0${i + 1} — ${escapeHtml(c.title)}</option>`
-      )
-    )
-    .join("");
-  filterSelect.innerHTML = optionsHtml;
-  filterSelect.value = currentFilter;
-
-  const candMap = getCandidateTitleMap();
-  const rawEntries = Object.entries(appState.voters || {}).map(([devId, info]) => ({
-    devId,
-    name: (info && info.name) || "-",
-    unit: (info && info.unit) || "-",
-    candidateId: (info && info.candidateId) || "",
-    ts: Number(info && info.ts) || 0
-  }));
-
-  rawEntries.sort((a, b) => b.ts - a.ts);
-  if (countBadge) {
-    countBadge.innerText = `Total: ${rawEntries.length} Pemilih`;
-  }
-
-  const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
-  const filtered = rawEntries.filter(row => {
-    const matchCand = currentFilter === "ALL" || row.candidateId === currentFilter;
-    const matchQuery =
-      !query ||
-      row.name.toLowerCase().includes(query) ||
-      row.unit.toLowerCase().includes(query) ||
-      row.devId.toLowerCase().includes(query);
-    return matchCand && matchQuery;
-  });
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="7" class="audit-empty-cell">
-          ${rawEntries.length === 0 ? "Belum ada data suara masuk dari peserta." : "Tidak ada data pemilih yang cocok dengan pencarian."}
-        </td>
-      </tr>
-    `;
-    return;
-  }
-
-  tbody.innerHTML = filtered
-    .map((row, index) => {
-      const choiceLabel = candMap[row.candidateId] || row.candidateId || "Video Terhapus";
-      const shortDev = row.devId.length > 14 ? row.devId.slice(0, 14) + "…" : row.devId;
-      return `
-        <tr>
-          <td>${index + 1}</td>
-          <td>${escapeHtml(formatVoteTime(row.ts))}</td>
-          <td><strong style="color: #fff;">${escapeHtml(row.name)}</strong></td>
-          <td>${escapeHtml(row.unit)}</td>
-          <td><span class="audit-choice-badge">${escapeHtml(choiceLabel)}</span></td>
-          <td><span class="audit-dev-code" title="${escapeHtml(row.devId)}">${escapeHtml(shortDev)}</span></td>
-          <td>
-            <button class="btn-shimmer btn-pink btn-void-sm" onclick="handleVoidVote('${escapeHtml(row.devId)}')">
-              Anulir
-            </button>
-          </td>
-        </tr>
-      `;
-    })
-    .join("");
-}
-
-async function handleVoidVote(targetDevId) {
-  if (!isAdminUnlocked) return;
-  const voter = appState.voters && appState.voters[targetDevId];
-  const label = voter ? `${voter.name} (${voter.unit})` : targetDevId;
-  if (!confirm(`Anulir suara milik "${label}"?\n\nPoin video yang dipilih akan otomatis dikurangi 1 dan perangkat tersebut bisa memilih ulang.`)) {
-    return;
-  }
-
-  const ok = await voidVoteOnServer(targetDevId);
-  if (ok) {
-    renderAll();
-    alert(`Suara milik "${label}" berhasil dianulir.`);
-  } else {
-    alert("Gagal menganulir suara di server. Coba sinkronkan ulang server.");
-  }
-}
-
-function exportAuditCsv() {
-  if (!isAdminUnlocked) return;
-  const candMap = getCandidateTitleMap();
-  const entries = Object.entries(appState.voters || {})
-    .map(([devId, info]) => ({
-      devId,
-      name: (info && info.name) || "-",
-      unit: (info && info.unit) || "-",
-      candidateId: (info && info.candidateId) || "",
-      ts: Number(info && info.ts) || 0
-    }))
-    .sort((a, b) => b.ts - a.ts);
-
-  const rows = [["No", "Waktu Vote", "Nama Lengkap Pemilih", "Divisi / Unit", "Video yang Dipilih", "ID Perangkat"]];
-  entries.forEach((row, idx) => {
-    const choiceLabel = candMap[row.candidateId] || row.candidateId || "-";
-    rows.push([
-      idx + 1,
-      `"${formatVoteTime(row.ts)}"`,
-      `"${row.name.replace(/"/g, '""')}"`,
-      `"${row.unit.replace(/"/g, '""')}"`,
-      `"${choiceLabel.replace(/"/g, '""')}"`,
-      `"${row.devId}"`
-    ]);
-  });
-
-  const csvContent = "data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n");
-  const link = document.createElement("a");
-  link.setAttribute("href", encodeURI(csvContent));
-  link.setAttribute("download", "Audit_Log_Pemilih_BCA_2026.csv");
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
 }
 
 async function handleResetVotes() {
@@ -995,7 +844,7 @@ async function bootstrapApp() {
       renderQuickCount();
       updateVoteCountsOnly();
       renderVotingCards();
-      if (isAdminUnlocked) {
+      if (isAdminUnlocked && typeof renderAuditLogTable === "function") {
         renderAuditLogTable();
       }
     }
