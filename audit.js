@@ -1,6 +1,7 @@
 /* ============================================================================
    ADMIN AUDIT LOG MODULE (audit.js)
    BCA KCU Serang — Year-End Celebration 2026
+   Pure Logic Module: Real-time table rendering, VIP/Suspect badges, void, CSV.
    ============================================================================ */
 
 const AuditLogModule = (() => {
@@ -24,7 +25,6 @@ const AuditLogModule = (() => {
     });
   }
 
-  /* Deteksi sederhana nama asal-asalan (terlalu pendek, tanpa vokal, atau huruf berulang) */
   function isSuspectName(name) {
     const clean = String(name || "").trim();
     if (clean.length < 3) return true;
@@ -53,6 +53,7 @@ const AuditLogModule = (() => {
     const countBadge = document.getElementById("audit-voter-count");
     const filterSelect = document.getElementById("audit-filter-candidate");
     const searchInput = document.getElementById("audit-search-input");
+    const legacyBanner = document.getElementById("audit-legacy-note");
     if (!tbody || !filterSelect) return;
 
     const candidates = (typeof appState !== "undefined" && Array.isArray(appState.candidates)) ? appState.candidates : [];
@@ -73,11 +74,23 @@ const AuditLogModule = (() => {
       devId,
       name: (info && info.name) || "-",
       unit: (info && info.unit) || "-",
+      role: (info && info.role) || "",
       candidateId: (info && info.candidateId) || "",
       ts: Number(info && info.ts) || 0
     }));
 
     entries.sort((a, b) => b.ts - a.ts);
+
+    const totalCandidateVotes = candidates.reduce((acc, c) => acc + (Number(c.votes) || 0), 0);
+    if (legacyBanner) {
+      if (totalCandidateVotes > entries.length) {
+        const diff = totalCandidateVotes - entries.length;
+        legacyBanner.style.display = "block";
+        legacyBanner.innerHTML = `ℹ️ Terdapat <strong>${diff} suara uji coba lama</strong> sebelum pencatatan Audit Log diaktifkan. Klik <strong>Reset Semua Suara ke 0</strong> jika ingin membersihkan angka uji coba lama sebelum acara dimulai.`;
+      } else {
+        legacyBanner.style.display = "none";
+      }
+    }
 
     const selectedCand = filterSelect.value || "ALL";
     const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
@@ -113,13 +126,17 @@ const AuditLogModule = (() => {
         const shortDev = row.devId.length > 12 ? row.devId.slice(0, 12) : row.devId;
         const suspect = isSuspectName(row.name);
         const suspectTag = suspect ? `<span class="audit-suspect-tag">Terindikasi Asal</span>` : "";
+        const isVip = row.role === "VIP" || row.unit === "Jajaran Atasan / VIP";
+        const unitCell = isVip
+          ? `<span class="audit-vip-pill">👑 ${esc(row.unit)}</span>`
+          : esc(row.unit);
 
         return `
           <tr class="${suspect ? "audit-row-suspect" : ""}">
             <td>${idx + 1}</td>
             <td>${esc(formatTime(row.ts))}</td>
             <td><strong style="color:#fff;">${esc(row.name)}</strong> ${suspectTag}</td>
-            <td>${esc(row.unit)}</td>
+            <td>${unitCell}</td>
             <td><span class="audit-choice-badge ${meta.colorClass}">${esc(meta.label)}</span></td>
             <td><span class="audit-dev-code" title="${esc(row.devId)}">${esc(shortDev)}</span></td>
             <td>
