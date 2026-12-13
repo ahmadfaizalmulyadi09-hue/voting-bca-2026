@@ -5,9 +5,9 @@
 
 const APP_CONFIG = {
   API_ENDPOINT: "/api/vote",
-  STORAGE_KEY_STATE: "bca_2026_retro_state_v3",
-  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v3",
-  STORAGE_KEY_DEV: "bca_2026_device_id_v3",
+  STORAGE_KEY_STATE: "bca_2026_retro_state_v4",
+  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v4",
+  STORAGE_KEY_DEV: "bca_2026_device_id_v4",
   SESSION_KEY_TAB: "bca_2026_live_sid_v1"
 };
 
@@ -82,7 +82,7 @@ function applyServerState(data) {
     status: data.state.status === "CLOSED" ? "CLOSED" : "OPEN",
     voterMode: data.state.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
     candidates: Array.isArray(data.state.candidates) ? data.state.candidates : [],
-    voters: data.state.voters || {},
+    voters: data.state.voters && typeof data.state.voters === "object" ? data.state.voters : {},
     recentLogs: Array.isArray(data.state.recentLogs) ? data.state.recentLogs : []
   };
 
@@ -108,7 +108,9 @@ async function pullFromCloud() {
     const sid = encodeURIComponent(getLiveSessionId());
     const devId = encodeURIComponent(getDeviceId());
     const pinParam = sessionAdminPin ? `&pin=${encodeURIComponent(sessionAdminPin)}` : "";
-    const res = await fetch(`${APP_CONFIG.API_ENDPOINT}?sid=${sid}&devId=${devId}${pinParam}&t=${Date.now()}`);
+    const res = await fetch(`${APP_CONFIG.API_ENDPOINT}?sid=${sid}&devId=${devId}${pinParam}&t=${Date.now()}`, {
+      cache: "no-store"
+    });
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
@@ -146,11 +148,12 @@ async function adminApiCall(action, payload = {}) {
   }
 }
 
-async function setVotingConfigOnServer(status, voterMode) {
-  const payload = {};
-  if (status) payload.status = status;
-  if (voterMode) payload.voterMode = voterMode;
-  return await adminApiCall("set_voting_config", payload);
+async function toggleVotingOnServer() {
+  return await adminApiCall("toggle_voting", {});
+}
+
+async function setVoterModeOnServer(voterMode) {
+  return await adminApiCall("set_voter_mode", { voterMode });
 }
 
 async function addCandidateOnServer(title, team, url) {
@@ -198,6 +201,7 @@ async function submitVoteToBackend(name, unit, candidateId) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "vote",
+        pin: sessionAdminPin || "",
         payload: { devId, name, unit, candidateId }
       })
     });
