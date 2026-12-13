@@ -23,6 +23,14 @@ let sessionAdminPin = "";
 let liveOnlineCount = 0;
 let lastServerError = "";
 
+function maskTrailingClue(str) {
+  const clean = String(str || "").trim();
+  if (!clean) return "***";
+  if (clean.length === 1) return "*";
+  if (clean.length === 2) return "*" + clean.slice(-1);
+  return "*".repeat(clean.length - 2) + clean.slice(-2);
+}
+
 function getDeviceId() {
   let id = localStorage.getItem(APP_CONFIG.STORAGE_KEY_DEV);
   if (!id) {
@@ -156,19 +164,19 @@ async function submitVoteToBackend(name, unit, candidateId) {
 
 async function simulateVoteInBackend() {
   if (!sessionAdminPin || !appState.candidates || appState.candidates.length === 0) return null;
-  const sampleNames = [
-    "Rina (CSO)",
-    "Dimas (Kredit)",
-    "Sari (Teller)",
-    "Budi (Operasional)",
-    "Nadia (Prioritas)",
-    "Fajar (Back Office)"
+  const sampleVoters = [
+    { name: "Rina", unit: "CSO" },
+    { name: "Dimas", unit: "Kredit" },
+    { name: "Sari", unit: "Teller" },
+    { name: "Budi", unit: "Operasional" },
+    { name: "Nadia", unit: "Prioritas" },
+    { name: "Fajar", unit: "Back Office" }
   ];
   const pick = appState.candidates[Math.floor(Math.random() * appState.candidates.length)];
-  const who = sampleNames[Math.floor(Math.random() * sampleNames.length)];
+  const who = sampleVoters[Math.floor(Math.random() * sampleVoters.length)];
 
   pick.votes = (Number(pick.votes) || 0) + 1;
-  const logMsg = `${who} memilih "${pick.title}"`;
+  const logMsg = `${maskTrailingClue(who.name)} (${maskTrailingClue(who.unit)}) telah memberikan suara rahasia! 🤫`;
   const logEntry = { id: "LOG_" + Date.now(), text: logMsg };
   appState.recentLogs = [logEntry, ...(appState.recentLogs || [])].slice(0, 15);
   lastSeenLogId = logEntry.id;
