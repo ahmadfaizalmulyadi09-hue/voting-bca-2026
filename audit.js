@@ -67,7 +67,9 @@ const AuditLogModule = (() => {
       lastCandidateSignature = sig;
     }
 
-    const votersObj = (typeof appState !== "undefined" && appState.voters) ? appState.voters : {};
+    const votersObj = (typeof appState !== "undefined" && appState.voters && typeof appState.voters === "object")
+      ? appState.voters
+      : {};
     const candMap = getCandidateMetaMap();
 
     const entries = Object.entries(votersObj).map(([devId, info]) => ({
@@ -86,7 +88,7 @@ const AuditLogModule = (() => {
       if (totalCandidateVotes > entries.length) {
         const diff = totalCandidateVotes - entries.length;
         legacyBanner.style.display = "block";
-        legacyBanner.innerHTML = `ℹ️ Terdapat <strong>${diff} suara uji coba lama</strong> sebelum pencatatan Audit Log diaktifkan. Klik <strong>Reset Semua Suara ke 0</strong> jika ingin membersihkan angka uji coba lama sebelum acara dimulai.`;
+        legacyBanner.innerHTML = `ℹ️ Terdapat <strong>${diff} suara uji coba lama</strong> sebelum pencatatan Audit Log aktif. Klik <strong>Reset Semua Suara ke 0</strong> untuk membersihkan angka lama, atau klik <strong>⚡ Tes Simulasi</strong> untuk menguji data masuk.`;
       } else {
         legacyBanner.style.display = "none";
       }
@@ -113,7 +115,7 @@ const AuditLogModule = (() => {
       tbody.innerHTML = `
         <tr>
           <td colspan="7" class="audit-empty-cell">
-            ${entries.length === 0 ? "Belum ada data suara masuk dari peserta." : "Tidak ada data pemilih yang cocok dengan filter pencarian."}
+            ${entries.length === 0 ? "Belum ada data suara masuk. Klik '⚡ Tes Simulasi' atau lakukan voting dari Bilik Voting." : "Tidak ada data pemilih yang cocok dengan filter pencarian."}
           </td>
         </tr>
       `;
