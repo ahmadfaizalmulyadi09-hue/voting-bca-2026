@@ -550,7 +550,7 @@ async function handleConnectFirebase() {
   const ok = await pullFromCloud();
   updateSyncLabels(ok);
   renderAll();
-  alert(ok ? "Sinkronisasi server & database npoint.io berhasil!" : `Gagal terhubung ke database:\n${lastServerError || "Periksa NPOINT_URL di Vercel."}`);
+  alert(ok ? "Sinkronisasi server & database Supabase berhasil!" : `Gagal terhubung ke database:\n${lastServerError || "Periksa SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY di Vercel."}`);
 }
 
 async function handleAddCandidate() {
