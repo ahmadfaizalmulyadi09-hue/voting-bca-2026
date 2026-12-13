@@ -76,13 +76,11 @@ function pruneAndMergeSessions(persistedSessions, currentSid, now) {
   return merged;
 }
 
-function sanitizeStateForClient(state, isAdmin, requesterDevId) {
-  const allVoters = state.voters || {};
-  const myVote = requesterDevId && allVoters[requesterDevId] ? allVoters[requesterDevId] : null;
+function sanitizeStateForClient(state, isAdmin) {
   return {
     status: state.status || "OPEN",
-    candidates: state.candidates || [],
-    voters: isAdmin ? allVoters : {},
+    candidates: Array.isArray(state.candidates) ? state.candidates : [],
+    voters: isAdmin ? (state.voters || {}) : {},
     recentLogs: Array.isArray(state.recentLogs) ? state.recentLogs : [],
     activeSessions: {}
   };
@@ -185,7 +183,7 @@ module.exports = async function handler(req, res) {
 
         return res.status(200).json({
           ok: true,
-          state: sanitizeStateForClient(state, false, devId),
+          state: sanitizeStateForClient(state, false),
           myVote: state.voters[devId],
           logMsg,
           onlineCount: Math.max(1, Object.keys(state.activeSessions || {}).length)
@@ -216,7 +214,7 @@ module.exports = async function handler(req, res) {
 
         return res.status(200).json({
           ok: true,
-          state: sanitizeStateForClient(state, true, ""),
+          state: sanitizeStateForClient(state, true),
           onlineCount: Math.max(1, Object.keys(state.activeSessions || {}).length)
         });
       }
@@ -234,7 +232,7 @@ module.exports = async function handler(req, res) {
         });
         return res.status(200).json({
           ok: true,
-          state: sanitizeStateForClient(nextState, true, ""),
+          state: sanitizeStateForClient(nextState, true),
           onlineCount: Math.max(1, Object.keys(nextState.activeSessions).length)
         });
       }
@@ -269,7 +267,7 @@ module.exports = async function handler(req, res) {
         });
         return res.status(200).json({
           ok: true,
-          state: sanitizeStateForClient(initState, isAdmin, devId),
+          state: sanitizeStateForClient(initState, isAdmin),
           myVote: null,
           onlineCount: Math.max(1, Object.keys(initState.activeSessions).length)
         });
@@ -301,7 +299,7 @@ module.exports = async function handler(req, res) {
 
       return res.status(200).json({
         ok: true,
-        state: sanitizeStateForClient(cleanState, isAdmin, devId),
+        state: sanitizeStateForClient(cleanState, isAdmin),
         myVote,
         onlineCount: Math.max(1, Object.keys(mergedSessions).length)
       });
