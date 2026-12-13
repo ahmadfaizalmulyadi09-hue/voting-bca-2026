@@ -1,141 +1,409 @@
-const AuditLogModule = (() => {
-  let lastCandidateSignature = "";
-  const esc = str => String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const formatTime = ts => Number(ts) ? new Date(Number(ts)).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "-";
-  const isSuspectName = name => { const c = String(name || "").trim(); return c.length < 3 || !/[aiueoAIUEO]/.test(c) || /(.)\1{3,}/.test(c); };
-
-  function getCandidateMetaMap() {
-    const map = {}, colors = ["badge-cyan", "badge-gold", "badge-green"];
-    const list = (typeof appState !== "undefined" && Array.isArray(appState.candidates)) ? appState.candidates : [];
-    list.forEach((c, idx) => { map[c.id] = { label: `#0${idx + 1} ${c.title}`, colorClass: colors[idx % colors.length] }; });
-    return map;
+const DEFAULT_CANDIDATES = [
+  {
+    id: "vid_1",
+    title: "1. Neon Nights KCU Serang (80s Remix)",
+    team: "Tim Layanan & CSO",
+    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    votes: 0
+  },
+  {
+    id: "vid_2",
+    title: "2. Mesin Waktu 1986: Teller Bergoyang",
+    team: "Tim Operasional & Teller",
+    url: "https://www.youtube.com/watch?v=3JZ_D3ELwOQ",
+    votes: 0
   }
+];
 
-  function render() {
-    if (typeof isAdminUnlocked === "undefined" || !isAdminUnlocked) return;
-    const tbody = document.getElementById("audit-table-body");
-    const countBadge = document.getElementById("audit-voter-count");
-    const filterSelect = document.getElementById("audit-filter-candidate");
-    const searchInput = document.getElementById("audit-search-input");
-    const legacyBanner = document.getElementById("audit-legacy-note");
-    if (!tbody || !filterSelect) return;
+const failedPinAttempts = new Map();
+const memorySessions = new Map();
 
-    const candidates = (typeof appState !== "undefined" && Array.isArray(appState.candidates)) ? appState.candidates : [];
-    const sig = candidates.map(c => `${c.id}:${c.title}`).join("|");
-    if (sig !== lastCandidateSignature) {
-      const prevVal = filterSelect.value || "ALL";
-      filterSelect.innerHTML = ['<option value="ALL">Semua Video Kandidat</option>'].concat(candidates.map((c, i) => `<option value="${esc(c.id)}">#0${i + 1} — ${esc(c.title)}</option>`)).join("");
-      filterSelect.value = prevVal;
-      lastCandidateSignature = sig;
-    }
+function cleanEnvString(raw) {
+  return String(raw || "").trim().replace(/^["']+|["']+$/g, "").trim();
+}
 
-    const votersObj = (typeof appState !== "undefined" && appState.voters && typeof appState.voters === "object" && !Array.isArray(appState.voters)) ? appState.voters : {};
-    const candMap = getCandidateMetaMap();
-    const entries = Object.entries(votersObj).map(([devId, info]) => ({
-      devId,
-      name: (info && info.name) || "-",
-      unit: (info && info.unit) || "-",
-      role: (info && info.role) || "",
-      candidateId: (info && info.candidateId) || "",
-      ts: Number(info && info.ts) || 0
-    })).sort((a, b) => b.ts - a.ts);
+function normalizeNpointUrl(raw) {
+  let url = cleanEnvString(raw).replace(/\/+$/, "");
+  if (!url) return "";
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  const docsMatch = url.match(/npoint\.io\/docs\/([a-zA-Z0-9_-]+)/);
+  if (docsMatch && docsMatch[1]) return `https://api.npoint.io/${docsMatch[1]}`;
+  const webMatch = url.match(/^https?:\/\/(?:www\.)?npoint\.io\/([a-zA-Z0-9_-]+)$/);
+  if (webMatch && webMatch[1]) return `https://api.npoint.io/${webMatch[1]}`;
+  return url;
+}
 
-    const totalCandidateVotes = candidates.reduce((acc, c) => acc + (Number(c.votes) || 0), 0);
-    if (legacyBanner) {
-      if (totalCandidateVotes > entries.length) {
-        legacyBanner.style.display = "block";
-        legacyBanner.innerHTML = `ℹ️ Terdapat <strong>${totalCandidateVotes - entries.length} suara uji coba lama</strong> sebelum pencatatan Audit Log aktif. Klik <strong>Reset Semua Suara ke 0</strong> untuk membersihkan angka lama, atau klik <strong>⚡ Tes Simulasi</strong>.`;
-      } else {
-        legacyBanner.style.display = "none";
+function parseStatusAndMode(rawData) {
+  const rawStatus = String((rawData && rawData.status) || "OPEN:VIP").toUpperCase();
+  const isClosed = rawStatus.startsWith("CLOSED");
+  let voterMode = "VIP_NO_UNIT";
+  if (rawStatus.includes("PARTICIPANT") || (rawData && rawData.voterMode === "PARTICIPANT_WITH_UNIT")) {
+    voterMode = "PARTICIPANT_WITH_UNIT";
+  }
+  return { status: isClosed ? "CLOSED" : "OPEN", voterMode };
+}
+
+function encodeCombinedStatus(status, voterMode) {
+  const s = status === "CLOSED" ? "CLOSED" : "OPEN";
+  const m = voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT" : "VIP";
+  return `${s}:${m}`;
+}
+
+function votersToObject(raw) {
+  if (!raw) return {};
+  if (Array.isArray(raw)) {
+    const obj = {};
+    raw.forEach((item, i) => {
+      if (item && typeof item === "object") {
+        const key = item.devId || `LEGACY_${i}`;
+        obj[key] = item;
       }
-    }
-
-    const selectedCand = filterSelect.value || "ALL";
-    const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
-    const filtered = entries.filter(row => {
-      const okCand = selectedCand === "ALL" || row.candidateId === selectedCand;
-      const okQuery = !query || row.name.toLowerCase().includes(query) || row.unit.toLowerCase().includes(query) || row.devId.toLowerCase().includes(query);
-      return okCand && okQuery;
     });
+    return obj;
+  }
+  return typeof raw === "object" ? { ...raw } : {};
+}
 
-    if (countBadge) countBadge.innerText = `Menampilkan ${filtered.length} dari ${entries.length} Suara`;
-    if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="audit-empty-cell">${entries.length === 0 ? "Belum ada data suara masuk. Klik '⚡ Tes Simulasi' atau lakukan voting dari Bilik Voting." : "Tidak ada data pemilih yang cocok."}</td></tr>`;
-      return;
+async function parseRequestBody(req) {
+  if (req.body !== undefined && req.body !== null) {
+    if (typeof req.body === "object" && !Buffer.isBuffer(req.body)) return req.body;
+    if (typeof req.body === "string") return req.body.trim() ? JSON.parse(req.body) : {};
+    if (Buffer.isBuffer(req.body)) {
+      const s = req.body.toString("utf8").trim();
+      return s ? JSON.parse(s) : {};
     }
+  }
+  if (req && typeof req[Symbol.asyncIterator] === "function") {
+    const chunks = [];
+    for await (const chunk of req) {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    }
+    const raw = Buffer.concat(chunks).toString("utf8").trim();
+    return raw ? JSON.parse(raw) : {};
+  }
+  return {};
+}
 
-    tbody.innerHTML = filtered.map((row, idx) => {
-      const meta = candMap[row.candidateId] || { label: row.candidateId || "Video Terhapus", colorClass: "badge-gold" };
-      const shortDev = row.devId.length > 12 ? row.devId.slice(0, 12) : row.devId;
-      const suspect = isSuspectName(row.name);
-      const isVip = row.role === "VIP" || row.unit === "Jajaran Atasan / VIP";
-      const unitCell = isVip ? `<span class="audit-vip-pill">👑 ${esc(row.unit)}</span>` : esc(row.unit);
-      return `
-        <tr class="${suspect ? "audit-row-suspect" : ""}">
-          <td>${idx + 1}</td>
-          <td>${esc(formatTime(row.ts))}</td>
-          <td><strong style="color:#fff;">${esc(row.name)}</strong> ${suspect ? `<span class="audit-suspect-tag">Terindikasi Asal</span>` : ""}</td>
-          <td>${unitCell}</td>
-          <td><span class="audit-choice-badge ${meta.colorClass}">${esc(meta.label)}</span></td>
-          <td><span class="audit-dev-code" title="${esc(row.devId)}">${esc(shortDev)}</span></td>
-          <td><button type="button" class="btn-shimmer btn-pink btn-void-sm" data-void-dev="${esc(row.devId)}">Anulir</button></td>
-        </tr>
-      `;
-    }).join("");
+async function saveStateToNpoint(dbUrl, internalState, preferArrayVoters = false) {
+  const votersObj = votersToObject(internalState.voters);
+  const votersArr = Object.entries(votersObj).map(([devId, info]) => ({ devId, ...info }));
+  const combinedStatus = encodeCombinedStatus(internalState.status, internalState.voterMode);
+  const plainStatus = internalState.status === "CLOSED" ? "CLOSED" : "OPEN";
 
-    tbody.querySelectorAll("[data-void-dev]").forEach(btn => {
-      btn.addEventListener("click", () => handleVoid(btn.getAttribute("data-void-dev")));
+  const candidatePayloads = [
+    {
+      status: combinedStatus,
+      candidates: internalState.candidates,
+      voters: preferArrayVoters ? votersArr : votersObj,
+      recentLogs: internalState.recentLogs
+    },
+    {
+      status: combinedStatus,
+      candidates: internalState.candidates,
+      voters: preferArrayVoters ? votersObj : votersArr,
+      recentLogs: internalState.recentLogs
+    },
+    {
+      status: plainStatus,
+      voterMode: internalState.voterMode,
+      candidates: internalState.candidates,
+      voters: votersObj,
+      recentLogs: internalState.recentLogs
+    }
+  ];
+
+  let lastDetail = "";
+  for (const doc of candidatePayloads) {
+    const resSave = await fetch(dbUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify(doc)
     });
+    if (resSave.ok) return { ok: true };
+    const errText = await resSave.text().catch(() => "");
+    lastDetail = `HTTP ${resSave.status}${errText ? ": " + errText.slice(0, 120) : ""}`;
   }
 
-  async function syncNow() {
-    if (typeof pullFromCloud === "function") {
-      const ok = await pullFromCloud();
-      if (typeof updateSyncLabels === "function") updateSyncLabels(ok);
-      render();
-      if (ok && typeof spawnLiveToast === "function") spawnLiveToast("Data Audit Log Pemilih berhasil disinkronkan!");
+  return { ok: false, detail: `npoint.io menolak simpan (${lastDetail})` };
+}
+
+function maskTrailingClue(str) {
+  const clean = String(str || "").trim();
+  if (!clean) return "***";
+  if (clean.length <= 2) return "*" + clean.slice(-1);
+  return "*".repeat(clean.length - 2) + clean.slice(-2);
+}
+
+function createInitialState() {
+  return {
+    status: "OPEN",
+    voterMode: "VIP_NO_UNIT",
+    candidates: DEFAULT_CANDIDATES,
+    voters: {},
+    recentLogs: []
+  };
+}
+
+function trackActiveSessions(currentSid) {
+  const now = Date.now();
+  for (const [sid, ts] of memorySessions.entries()) {
+    if (now - ts > 25000) memorySessions.delete(sid);
+  }
+  if (currentSid) memorySessions.set(String(currentSid).slice(0, 64), now);
+  return Math.max(1, memorySessions.size);
+}
+
+function sanitizeStateForClient(state, isAdmin) {
+  return {
+    status: state.status === "CLOSED" ? "CLOSED" : "OPEN",
+    voterMode: state.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
+    candidates: Array.isArray(state.candidates) ? state.candidates : [],
+    voters: isAdmin ? votersToObject(state.voters) : {},
+    recentLogs: Array.isArray(state.recentLogs) ? state.recentLogs : []
+  };
+}
+
+module.exports = async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+
+  const dbUrl = normalizeNpointUrl(process.env.NPOINT_URL);
+  const adminPin = cleanEnvString(process.env.ADMIN_PIN) || "2026";
+  const clientIp = String(req.headers["x-forwarded-for"] || "unknown").split(",")[0].trim();
+
+  try {
+    if (req.method === "POST") {
+      let body = {};
+      try {
+        body = await parseRequestBody(req);
+      } catch (e) {
+        return res.status(400).json({ ok: false, reason: "INVALID_JSON", error: "Format JSON tidak valid" });
+      }
+
+      const { action, pin, payload } = body || {};
+      const isAdminPinValid = cleanEnvString(pin) === adminPin;
+
+      if (action === "verify_pin") {
+        const record = failedPinAttempts.get(clientIp) || { count: 0, lockUntil: 0 };
+        if (Date.now() < record.lockUntil) return res.status(429).json({ ok: false, reason: "LOCKED_TEMP", error: "Terlalu banyak percobaan salah." });
+        if (isAdminPinValid) {
+          failedPinAttempts.delete(clientIp);
+          return res.status(200).json({ ok: true });
+        }
+        record.count += 1;
+        if (record.count >= 5) {
+          record.lockUntil = Date.now() + 60000;
+          record.count = 0;
+        }
+        failedPinAttempts.set(clientIp, record);
+        return res.status(401).json({ ok: false, reason: "INVALID_PIN", error: "PIN Admin tidak cocok." });
+      }
+
+      if (!dbUrl) {
+        return res.status(500).json({ ok: false, reason: "MISSING_NPOINT_URL", error: "NPOINT_URL belum diatur di Vercel Environment Variables." });
+      }
+
+      const dbRes = await fetch(`${dbUrl}?t=${Date.now()}`, { cache: "no-store" });
+      if (!dbRes.ok) {
+        return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: `Gagal baca npoint.io (HTTP ${dbRes.status}). Cek NPOINT_URL.` });
+      }
+
+      const rawData = await dbRes.json().catch(() => null);
+      const preferArrayVoters = Boolean(rawData && Array.isArray(rawData.voters));
+      const now = Date.now();
+      const parsedMeta = parseStatusAndMode(rawData);
+      const state = rawData && Array.isArray(rawData.candidates)
+        ? {
+            status: parsedMeta.status,
+            voterMode: parsedMeta.voterMode,
+            candidates: rawData.candidates,
+            voters: votersToObject(rawData.voters),
+            recentLogs: Array.isArray(rawData.recentLogs) ? rawData.recentLogs : []
+          }
+        : createInitialState();
+
+      if (action === "vote") {
+        const { devId, name, unit, candidateId } = payload || {};
+        const cleanDevId = String(devId || "").trim().slice(0, 80);
+        const cleanName = String(name || "").trim().slice(0, 60);
+        const isVipMode = state.voterMode !== "PARTICIPANT_WITH_UNIT";
+        const cleanUnit = isVipMode ? "Jajaran Atasan / VIP" : String(unit || "").trim().slice(0, 40);
+
+        if (state.status === "CLOSED") return res.status(403).json({ ok: false, reason: "CLOSED", error: "Voting sedang ditutup panitia." });
+        if (!cleanDevId || !candidateId) return res.status(400).json({ ok: false, reason: "BAD_REQUEST", error: "ID perangkat/kandidat kosong." });
+        if (!cleanName || (!isVipMode && (!cleanUnit || cleanUnit === "-"))) {
+          return res.status(400).json({ ok: false, reason: "MISSING_IDENTITY", error: "Identitas pemilih belum lengkap." });
+        }
+        if (state.voters[cleanDevId]) {
+          return res.status(409).json({ ok: false, reason: "ALREADY_VOTED", votedId: state.voters[cleanDevId].candidateId });
+        }
+
+        const target = state.candidates.find(c => c.id === candidateId);
+        if (!target) return res.status(404).json({ ok: false, reason: "NOT_FOUND", error: "Video tidak ditemukan." });
+
+        target.votes = (Number(target.votes) || 0) + 1;
+        state.voters[cleanDevId] = {
+          name: cleanName,
+          unit: cleanUnit,
+          role: isVipMode ? "VIP" : "PARTICIPANT",
+          candidateId,
+          ts: now
+        };
+
+        const logMsg = `${maskTrailingClue(cleanName)} (${isVipMode ? "VIP" : maskTrailingClue(cleanUnit)}) telah memberikan suara rahasia! 🤫`;
+        state.recentLogs = [{ id: "LOG_" + now, text: logMsg }, ...state.recentLogs].slice(0, 15);
+
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+
+        return res.status(200).json({
+          ok: true,
+          state: sanitizeStateForClient(state, isAdminPinValid),
+          myVote: state.voters[cleanDevId],
+          logMsg,
+          onlineCount: trackActiveSessions(null)
+        });
+      }
+
+      if (!isAdminPinValid) return res.status(401).json({ ok: false, reason: "INVALID_PIN", error: "PIN Admin tidak valid." });
+
+      if (action === "toggle_voting") {
+        state.status = state.status === "CLOSED" ? "OPEN" : "CLOSED";
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
+      }
+
+      if (action === "set_voter_mode") {
+        const nextMode = payload && payload.voterMode;
+        if (nextMode !== "VIP_NO_UNIT" && nextMode !== "PARTICIPANT_WITH_UNIT") {
+          return res.status(400).json({ ok: false, reason: "INVALID_MODE", error: "Mode sesi tidak valid." });
+        }
+        state.voterMode = nextMode;
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
+      }
+
+      if (action === "add_candidate") {
+        const title = String((payload && payload.title) || "").trim().slice(0, 90);
+        const team = String((payload && payload.team) || "Tim BCA Serang").trim().slice(0, 60);
+        const url = String((payload && payload.url) || "").trim().slice(0, 300);
+        if (!title || !url) return res.status(400).json({ ok: false, reason: "BAD_REQUEST", error: "Judul dan URL wajib diisi." });
+        state.candidates.push({ id: "vid_" + now, title, team, url, votes: 0 });
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
+      }
+
+      if (action === "delete_candidate") {
+        const targetId = String((payload && payload.id) || "").trim();
+        state.candidates = state.candidates.filter(c => c.id !== targetId);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
+      }
+
+      if (action === "void_vote") {
+        const targetDevId = String((payload && payload.devId) || "").trim();
+        if (!targetDevId || !state.voters[targetDevId]) {
+          return res.status(404).json({ ok: false, reason: "VOTER_NOT_FOUND", error: "Data pemilih tidak ditemukan." });
+        }
+        const removed = state.voters[targetDevId];
+        const targetCand = state.candidates.find(c => c.id === removed.candidateId);
+        if (targetCand && Number(targetCand.votes) > 0) targetCand.votes = Number(targetCand.votes) - 1;
+        delete state.voters[targetDevId];
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
+      }
+
+      if (action === "reset_votes") {
+        state.candidates.forEach(c => (c.votes = 0));
+        state.voters = {};
+        state.recentLogs = [];
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
+      }
+
+      if (action === "simulate_vote") {
+        if (!state.candidates || state.candidates.length === 0) {
+          return res.status(400).json({ ok: false, reason: "NO_CANDIDATES", error: "Belum ada kandidat video." });
+        }
+        const isVipMode = state.voterMode !== "PARTICIPANT_WITH_UNIT";
+        const pool = isVipMode
+          ? [
+              { name: "Bapak Hendra Kusuma", unit: "Jajaran Atasan / VIP" },
+              { name: "Ibu Ratna Dewi", unit: "Jajaran Atasan / VIP" },
+              { name: "Bapak Agus Salim", unit: "Jajaran Atasan / VIP" }
+            ]
+          : [
+              { name: "Rina Wijaya", unit: "CSO" },
+              { name: "Dimas Pratama", unit: "Kredit" },
+              { name: "Sari Indah", unit: "Teller" },
+              { name: "Budi Santoso", unit: "Operasional" },
+              { name: "Nadia Putri", unit: "Prioritas" }
+            ];
+        const pick = state.candidates[Math.floor(Math.random() * state.candidates.length)];
+        const who = pool[Math.floor(Math.random() * pool.length)];
+        const simDevId = "SIM_" + now + "_" + Math.random().toString(36).substring(2, 6).toUpperCase();
+
+        pick.votes = (Number(pick.votes) || 0) + 1;
+        state.voters[simDevId] = {
+          name: who.name,
+          unit: who.unit,
+          role: isVipMode ? "VIP" : "PARTICIPANT",
+          candidateId: pick.id,
+          ts: now
+        };
+
+        const logMsg = `${maskTrailingClue(who.name)} (${isVipMode ? "VIP" : maskTrailingClue(who.unit)}) telah memberikan suara rahasia! 🤫`;
+        state.recentLogs = [{ id: "LOG_" + now, text: logMsg }, ...state.recentLogs].slice(0, 15);
+
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), logMsg, onlineCount: trackActiveSessions(null) });
+      }
+
+      return res.status(400).json({ ok: false, reason: "UNKNOWN_ACTION", error: "Aksi tidak dikenali." });
     }
-  }
 
-  async function handleVoid(targetDevId) {
-    if (typeof isAdminUnlocked === "undefined" || !isAdminUnlocked || !targetDevId) return;
-    const voter = appState.voters && appState.voters[targetDevId];
-    const label = voter ? `${voter.name} (${voter.unit})` : targetDevId;
-    if (!confirm(`Anulir suara milik "${label}"?`)) return;
-    if (typeof voidVoteOnServer === "function") {
-      const ok = await voidVoteOnServer(targetDevId);
-      if (ok) { if (typeof renderAll === "function") renderAll(); render(); alert(`Suara "${label}" berhasil dianulir.`); }
-      else alert("Gagal menganulir suara di server.");
+    if (req.method === "GET") {
+      if (!dbUrl) return res.status(500).json({ ok: false, reason: "MISSING_NPOINT_URL", error: "NPOINT_URL belum diatur di Vercel" });
+
+      const sid = (req.query && req.query.sid) || "";
+      const devId = (req.query && req.query.devId) || "";
+      const reqPin = cleanEnvString((req.query && req.query.pin) || "");
+      const isAdmin = reqPin !== "" && reqPin === adminPin;
+      const onlineCount = trackActiveSessions(sid);
+
+      const dbRes = await fetch(`${dbUrl}?t=${Date.now()}`, { cache: "no-store" });
+      if (!dbRes.ok) return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: `npoint.io HTTP ${dbRes.status}` });
+
+      const data = await dbRes.json().catch(() => null);
+      if (!data || !Array.isArray(data.candidates)) {
+        const initState = createInitialState();
+        const initSave = await saveStateToNpoint(dbUrl, initState, false);
+        if (!initSave.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: initSave.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(initState, isAdmin), myVote: null, onlineCount });
+      }
+
+      const parsedMeta = parseStatusAndMode(data);
+      const normalizedState = {
+        status: parsedMeta.status,
+        voterMode: parsedMeta.voterMode,
+        candidates: data.candidates,
+        voters: votersToObject(data.voters),
+        recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : []
+      };
+      const myVote = devId && normalizedState.voters[devId] ? normalizedState.voters[devId] : null;
+      return res.status(200).json({ ok: true, state: sanitizeStateForClient(normalizedState, isAdmin), myVote, onlineCount });
     }
+
+    return res.status(405).json({ ok: false, error: "Method Not Allowed" });
+  } catch (err) {
+    return res.status(500).json({ ok: false, reason: "SERVER_EXCEPTION", error: err.message || "Internal Server Error" });
   }
-
-  function exportCsv() {
-    if (typeof isAdminUnlocked === "undefined" || !isAdminUnlocked) return;
-    const votersObj = (typeof appState !== "undefined" && appState.voters) ? appState.voters : {};
-    const candMap = getCandidateMetaMap();
-    const entries = Object.entries(votersObj).map(([devId, info]) => ({ devId, name: (info && info.name) || "-", unit: (info && info.unit) || "-", candidateId: (info && info.candidateId) || "", ts: Number(info && info.ts) || 0 })).sort((a, b) => b.ts - a.ts);
-    const rows = [["No", "Waktu Vote", "Nama Lengkap Pemilih", "Divisi / Unit", "Video yang Dipilih", "ID Perangkat"]];
-    entries.forEach((row, idx) => {
-      const meta = candMap[row.candidateId] || { label: row.candidateId || "-" };
-      rows.push([idx + 1, `"${formatTime(row.ts)}"`, `"${row.name.replace(/"/g, '""')}"`, `"${row.unit.replace(/"/g, '""')}"`, `"${meta.label.replace(/"/g, '""')}"`, `"${row.devId}"`]);
-    });
-    const link = document.createElement("a");
-    link.setAttribute("href", encodeURI("data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n")));
-    link.setAttribute("download", "Audit_Log_Pemilih_BCA_2026.csv");
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  }
-
-  function bindEvents() {
-    document.getElementById("audit-search-input")?.addEventListener("input", render);
-    document.getElementById("audit-filter-candidate")?.addEventListener("change", render);
-    document.getElementById("audit-btn-refresh")?.addEventListener("click", syncNow);
-    document.getElementById("audit-btn-export")?.addEventListener("click", exportCsv);
-  }
-
-  return { render, syncNow, handleVoid, exportCsv, bindEvents };
-})();
-
-window.renderAuditLogTable = function () { AuditLogModule.render(); };
-window.addEventListener("DOMContentLoaded", () => { AuditLogModule.bindEvents(); });
+};
