@@ -37,6 +37,8 @@ const AuditLogModule = (() => {
       unit: (info && info.unit) || "-",
       role: (info && info.role) || "",
       candidateId: (info && info.candidateId) || "",
+      deviceInfo: (info && info.deviceInfo) || "-",
+      ip: (info && info.ip) || "-",
       ts: Number(info && info.ts) || 0
     })).sort((a, b) => b.ts - a.ts);
 
@@ -54,13 +56,13 @@ const AuditLogModule = (() => {
     const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
     const filtered = entries.filter(row => {
       const okCand = selectedCand === "ALL" || row.candidateId === selectedCand;
-      const okQuery = !query || row.name.toLowerCase().includes(query) || row.unit.toLowerCase().includes(query) || row.devId.toLowerCase().includes(query);
+      const okQuery = !query || row.name.toLowerCase().includes(query) || row.unit.toLowerCase().includes(query) || row.devId.toLowerCase().includes(query) || row.deviceInfo.toLowerCase().includes(query) || row.ip.toLowerCase().includes(query);
       return okCand && okQuery;
     });
 
     if (countBadge) countBadge.innerText = `Menampilkan ${filtered.length} dari ${entries.length} Suara`;
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="audit-empty-cell">${entries.length === 0 ? "Belum ada data suara masuk. Klik '⚡ Tes Simulasi' atau lakukan voting dari Bilik Voting." : "Tidak ada data pemilih yang cocok."}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="audit-empty-cell">${entries.length === 0 ? "Belum ada data suara masuk. Klik '⚡ Tes Simulasi' atau lakukan voting dari Bilik Voting." : "Tidak ada data pemilih yang cocok."}</td></tr>`;
       return;
     }
 
@@ -77,7 +79,9 @@ const AuditLogModule = (() => {
           <td><strong style="color:#fff;">${esc(row.name)}</strong> ${suspect ? `<span class="audit-suspect-tag">Terindikasi Asal</span>` : ""}</td>
           <td>${unitCell}</td>
           <td><span class="audit-choice-badge ${meta.colorClass}">${esc(meta.label)}</span></td>
+          <td><span class="audit-dev-code">${esc(row.deviceInfo)}</span></td>
           <td><span class="audit-dev-code" title="${esc(row.devId)}">${esc(shortDev)}</span></td>
+          <td><span class="audit-dev-code">${esc(row.ip)}</span></td>
           <td><button type="button" class="btn-shimmer btn-pink btn-void-sm" data-void-dev="${esc(row.devId)}">Anulir</button></td>
         </tr>
       `;
@@ -113,11 +117,11 @@ const AuditLogModule = (() => {
     if (typeof isAdminUnlocked === "undefined" || !isAdminUnlocked) return;
     const votersObj = (typeof appState !== "undefined" && appState.voters) ? appState.voters : {};
     const candMap = getCandidateMetaMap();
-    const entries = Object.entries(votersObj).map(([devId, info]) => ({ devId, name: (info && info.name) || "-", unit: (info && info.unit) || "-", candidateId: (info && info.candidateId) || "", ts: Number(info && info.ts) || 0 })).sort((a, b) => b.ts - a.ts);
-    const rows = [["No", "Waktu Vote", "Nama Lengkap Pemilih", "Divisi / Unit", "Video yang Dipilih", "ID Perangkat"]];
+    const entries = Object.entries(votersObj).map(([devId, info]) => ({ devId, name: (info && info.name) || "-", unit: (info && info.unit) || "-", candidateId: (info && info.candidateId) || "", deviceInfo: (info && info.deviceInfo) || "-", ip: (info && info.ip) || "-", ts: Number(info && info.ts) || 0 })).sort((a, b) => b.ts - a.ts);
+    const rows = [["No", "Waktu Vote", "Nama Lengkap Pemilih", "Divisi / Unit", "Video yang Dipilih", "Perangkat / OS", "ID Perangkat", "IP Address"]];
     entries.forEach((row, idx) => {
       const meta = candMap[row.candidateId] || { label: row.candidateId || "-" };
-      rows.push([idx + 1, `"${formatTime(row.ts)}"`, `"${row.name.replace(/"/g, '""')}"`, `"${row.unit.replace(/"/g, '""')}"`, `"${meta.label.replace(/"/g, '""')}"`, `"${row.devId}"`]);
+      rows.push([idx + 1, `"${formatTime(row.ts)}"`, `"${row.name.replace(/"/g, '""')}"`, `"${row.unit.replace(/"/g, '""')}"`, `"${meta.label.replace(/"/g, '""')}"`, `"${row.deviceInfo.replace(/"/g, '""')}"`, `"${row.devId}"`, `"${row.ip}"`]);
     });
     const link = document.createElement("a");
     link.setAttribute("href", encodeURI("data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n")));
