@@ -15,7 +15,8 @@ const DEFAULT_CANDIDATES = [
   }
 ];
 
-const REDIS_STATE_KEY = "bca_serang_voting_2026_state";
+const TABLE_NAME = "voting_state";
+const ROW_ID = "main_2026";
 const failedPinAttempts = new Map();
 const memorySessions = new Map();
 
@@ -23,47 +24,18 @@ function cleanEnvString(raw) {
   return String(raw || "").trim().replace(/^["']+|["']+$/g, "").trim();
 }
 
-function normalizeNpointUrl(raw) {
+function normalizeSupabaseUrl(raw) {
   let url = cleanEnvString(raw).replace(/\/+$/, "");
   if (!url) return "";
   if (!/^https?:\/\//i.test(url)) url = "https://" + url;
-  const docsMatch = url.match(/npoint\.io\/docs\/([a-zA-Z0-9_-]+)/);
-  if (docsMatch && docsMatch[1]) return `https://api.npoint.io/${docsMatch[1]}`;
-  const webMatch = url.match(/^https?:\/\/(?:www\.)?npoint\.io\/([a-zA-Z0-9_-]+)$/);
-  if (webMatch && webMatch[1]) return `https://api.npoint.io/${webMatch[1]}`;
+  url = url.replace(/\/rest\/v1.*$/i, "");
   return url;
 }
 
-function normalizeFirebaseUrl(raw) {
-  let url = cleanEnvString(raw).replace(/\/+$/, "");
-  if (!url) return "";
-  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
-  if (!url.endsWith(".json")) url = `${url}/bca_voting_2026.json`;
-  return url;
-}
-
-function detectStorageConfig() {
-  const redisUrl = cleanEnvString(process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL);
-  const redisToken = cleanEnvString(process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN);
-  if (redisUrl && redisToken) {
-    return { type: "REDIS", url: redisUrl.replace(/\/+$/, ""), token: redisToken };
-  }
-
-  const fbRaw = cleanEnvString(process.env.FIREBASE_URL);
-  const npRaw = cleanEnvString(process.env.NPOINT_URL);
-  if (fbRaw || /firebaseio\.com|firebasedatabase\.app/i.test(npRaw)) {
-    return { type: "FIREBASE", url: normalizeFirebaseUrl(fbRaw || npRaw) };
-  }
-
-  if (npRaw) {
-    return {
-      type: "NPOINT",
-      url: normalizeNpointUrl(npRaw),
-      apiKey: cleanEnvString(process.env.NPOINT_API_KEY)
-    };
-  }
-
-  return { type: "NONE" };
+function getSupabaseConfig() {
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const key = cleanEnvString(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY);
+  return { url, key };
 }
 
 function parseStatusAndMode(rawData) {
@@ -117,109 +89,70 @@ async function parseRequestBody(req) {
   return {};
 }
 
-async function loadStateFromDb(storage) {
-  if (storage.type === "REDIS") {
-    const res = await fetch(storage.url, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${storage.token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(["GET", REDIS_STATE_KEY]),
-      cache: "no-store"
-    });
-    if (!res.ok) {
-      return { ok: false, error: `Gagal baca Upstash Redis (HTTP ${res.status})` };
+async function loadStateFromSupabase(sb) {
+  const endpoint = `${sb.url}/rest/v1/${TABLE_NAME}?id=eq.${ROW_ID}&select=state`;
+  const res = await fetch(endpoint, {
+    method: "GET",
+    headers: {
+      "apikey": sb.key,
+      "Authorization": `Bearer ${sb.key}`,
+      "Accept": "application/json"
+    },
+    cache: "no-store"
+  });
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    if (res.status === 404 || txt.includes("42P01") || txt.includes("does not exist")) {
+      return { ok: false, error: "Tabel 'voting_state' belum dibuat di Supabase SQL Editor." };
     }
-    const payload = await res.json().catch(() => ({}));
-    if (!payload || !payload.result) return { ok: true, data: null };
-    try {
-      return { ok: true, data: JSON.parse(payload.result) };
-    } catch (e) {
-      return { ok: true, data: null };
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, error: "Supabase menolak akses (HTTP 401). Pastikan menggunakan SUPABASE_SERVICE_ROLE_KEY." };
     }
+    return { ok: false, error: `Gagal baca Supabase (HTTP ${res.status}: ${txt.slice(0, 120)})` };
   }
 
-  if (storage.type === "FIREBASE") {
-    const res = await fetch(`${storage.url}?t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) {
-      return { ok: false, error: `Gagal baca Firebase DB (HTTP ${res.status}). Pastikan Rules read/write = true.` };
-    }
-    const data = await res.json().catch(() => null);
-    return { ok: true, data };
+  const rows = await res.json().catch(() => []);
+  if (Array.isArray(rows) && rows.length > 0 && rows[0] && rows[0].state) {
+    return { ok: true, data: rows[0].state };
   }
-
-  if (storage.type === "NPOINT") {
-    const res = await fetch(`${storage.url}?t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) {
-      return { ok: false, error: `Gagal baca npoint.io (HTTP ${res.status})` };
-    }
-    const data = await res.json().catch(() => null);
-    return { ok: true, data };
-  }
-
-  return { ok: false, error: "Database belum dikonfigurasi di Vercel Environment Variables." };
+  return { ok: true, data: null };
 }
 
-async function saveStateToDb(storage, internalState, preferArrayVoters = false) {
-  const votersObj = votersToObject(internalState.voters);
-  const votersArr = Object.entries(votersObj).map(([devId, info]) => ({ devId, ...info }));
-  const combinedStatus = encodeCombinedStatus(internalState.status, internalState.voterMode);
-
+async function saveStateToSupabase(sb, internalState) {
   const doc = {
-    status: combinedStatus,
+    status: encodeCombinedStatus(internalState.status, internalState.voterMode),
     candidates: Array.isArray(internalState.candidates) ? internalState.candidates : [],
-    voters: preferArrayVoters ? votersArr : votersObj,
+    voters: votersToObject(internalState.voters),
     recentLogs: Array.isArray(internalState.recentLogs) ? internalState.recentLogs : []
   };
 
-  if (storage.type === "REDIS") {
-    const res = await fetch(storage.url, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${storage.token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(["SET", REDIS_STATE_KEY, JSON.stringify(doc)])
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      return { ok: false, detail: `Upstash Redis gagal simpan (HTTP ${res.status}: ${txt.slice(0, 100)})` };
+  const endpoint = `${sb.url}/rest/v1/${TABLE_NAME}?on_conflict=id`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "apikey": sb.key,
+      "Authorization": `Bearer ${sb.key}`,
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+      "Prefer": "resolution=merge-duplicates,return=representation"
+    },
+    body: JSON.stringify({
+      id: ROW_ID,
+      state: doc,
+      updated_at: new Date().toISOString()
+    })
+  });
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    if (res.status === 401 || res.status === 403 || txt.includes("42501")) {
+      return { ok: false, detail: "Supabase menolak simpan (RLS/401). Pastikan menggunakan SUPABASE_SERVICE_ROLE_KEY di Vercel." };
     }
-    return { ok: true };
+    return { ok: false, detail: `Supabase gagal simpan (HTTP ${res.status}: ${txt.slice(0, 120)})` };
   }
 
-  if (storage.type === "FIREBASE") {
-    const res = await fetch(storage.url, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(doc)
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      return { ok: false, detail: `Firebase gagal simpan (HTTP ${res.status}: ${txt.slice(0, 100)}). Cek Rules Firebase.` };
-    }
-    return { ok: true };
-  }
-
-  if (storage.type === "NPOINT") {
-    const headers = { "Content-Type": "application/json", "Accept": "application/json" };
-    if (storage.apiKey) headers["Authorization"] = `Bearer ${storage.apiKey}`;
-    const res = await fetch(storage.url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(doc)
-    });
-    if (!res.ok) {
-      return {
-        ok: false,
-        detail: `npoint.io menolak simpan (HTTP ${res.status}). Gunakan Upstash Redis di Vercel Storage atau Firebase Realtime Database.`
-      };
-    }
-    return { ok: true };
-  }
-
-  return { ok: false, detail: "Database belum dikonfigurasi di Vercel." };
+  return { ok: true };
 }
 
 function maskTrailingClue(str) {
@@ -263,7 +196,7 @@ module.exports = async function handler(req, res) {
   res.setHeader("Pragma", "no-cache");
   res.setHeader("Expires", "0");
 
-  const storage = detectStorageConfig();
+  const sb = getSupabaseConfig();
   const adminPin = cleanEnvString(process.env.ADMIN_PIN) || "2026";
   const clientIp = String(req.headers["x-forwarded-for"] || "unknown").split(",")[0].trim();
 
@@ -295,17 +228,20 @@ module.exports = async function handler(req, res) {
         return res.status(401).json({ ok: false, reason: "INVALID_PIN", error: "PIN Admin tidak cocok." });
       }
 
-      if (storage.type === "NONE") {
-        return res.status(500).json({ ok: false, reason: "MISSING_DB", error: "Database belum diatur di Vercel." });
+      if (!sb.url || !sb.key) {
+        return res.status(500).json({
+          ok: false,
+          reason: "MISSING_SUPABASE",
+          error: "SUPABASE_URL atau SUPABASE_SERVICE_ROLE_KEY belum diatur di Vercel."
+        });
       }
 
-      const loaded = await loadStateFromDb(storage);
+      const loaded = await loadStateFromSupabase(sb);
       if (!loaded.ok) {
         return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: loaded.error });
       }
 
       const rawData = loaded.data;
-      const preferArrayVoters = Boolean(rawData && Array.isArray(rawData.voters));
       const now = Date.now();
       const parsedMeta = parseStatusAndMode(rawData);
       const state = rawData && Array.isArray(rawData.candidates)
@@ -349,7 +285,7 @@ module.exports = async function handler(req, res) {
         const logMsg = `${maskTrailingClue(cleanName)} (${isVipMode ? "VIP" : maskTrailingClue(cleanUnit)}) telah memberikan suara rahasia! 🤫`;
         state.recentLogs = [{ id: "LOG_" + now, text: logMsg }, ...state.recentLogs].slice(0, 15);
 
-        const saveRes = await saveStateToDb(storage, state, preferArrayVoters);
+        const saveRes = await saveStateToSupabase(sb, state);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
 
         return res.status(200).json({
@@ -365,7 +301,7 @@ module.exports = async function handler(req, res) {
 
       if (action === "toggle_voting") {
         state.status = state.status === "CLOSED" ? "OPEN" : "CLOSED";
-        const saveRes = await saveStateToDb(storage, state, preferArrayVoters);
+        const saveRes = await saveStateToSupabase(sb, state);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -376,7 +312,7 @@ module.exports = async function handler(req, res) {
           return res.status(400).json({ ok: false, reason: "INVALID_MODE", error: "Mode sesi tidak valid." });
         }
         state.voterMode = nextMode;
-        const saveRes = await saveStateToDb(storage, state, preferArrayVoters);
+        const saveRes = await saveStateToSupabase(sb, state);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -387,7 +323,7 @@ module.exports = async function handler(req, res) {
         const url = String((payload && payload.url) || "").trim().slice(0, 300);
         if (!title || !url) return res.status(400).json({ ok: false, reason: "BAD_REQUEST", error: "Judul dan URL wajib diisi." });
         state.candidates.push({ id: "vid_" + now, title, team, url, votes: 0 });
-        const saveRes = await saveStateToDb(storage, state, preferArrayVoters);
+        const saveRes = await saveStateToSupabase(sb, state);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -395,7 +331,7 @@ module.exports = async function handler(req, res) {
       if (action === "delete_candidate") {
         const targetId = String((payload && payload.id) || "").trim();
         state.candidates = state.candidates.filter(c => c.id !== targetId);
-        const saveRes = await saveStateToDb(storage, state, preferArrayVoters);
+        const saveRes = await saveStateToSupabase(sb, state);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -409,7 +345,7 @@ module.exports = async function handler(req, res) {
         const targetCand = state.candidates.find(c => c.id === removed.candidateId);
         if (targetCand && Number(targetCand.votes) > 0) targetCand.votes = Number(targetCand.votes) - 1;
         delete state.voters[targetDevId];
-        const saveRes = await saveStateToDb(storage, state, preferArrayVoters);
+        const saveRes = await saveStateToSupabase(sb, state);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -418,7 +354,7 @@ module.exports = async function handler(req, res) {
         state.candidates.forEach(c => (c.votes = 0));
         state.voters = {};
         state.recentLogs = [];
-        const saveRes = await saveStateToDb(storage, state, preferArrayVoters);
+        const saveRes = await saveStateToSupabase(sb, state);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -457,7 +393,7 @@ module.exports = async function handler(req, res) {
         const logMsg = `${maskTrailingClue(who.name)} (${isVipMode ? "VIP" : maskTrailingClue(who.unit)}) telah memberikan suara rahasia! 🤫`;
         state.recentLogs = [{ id: "LOG_" + now, text: logMsg }, ...state.recentLogs].slice(0, 15);
 
-        const saveRes = await saveStateToDb(storage, state, preferArrayVoters);
+        const saveRes = await saveStateToSupabase(sb, state);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), logMsg, onlineCount: trackActiveSessions(null) });
       }
@@ -466,8 +402,8 @@ module.exports = async function handler(req, res) {
     }
 
     if (req.method === "GET") {
-      if (storage.type === "NONE") {
-        return res.status(500).json({ ok: false, reason: "MISSING_DB", error: "Database belum diatur di Vercel" });
+      if (!sb.url || !sb.key) {
+        return res.status(500).json({ ok: false, reason: "MISSING_SUPABASE", error: "SUPABASE_URL atau SUPABASE_SERVICE_ROLE_KEY belum diatur di Vercel." });
       }
 
       const sid = (req.query && req.query.sid) || "";
@@ -476,13 +412,13 @@ module.exports = async function handler(req, res) {
       const isAdmin = reqPin !== "" && reqPin === adminPin;
       const onlineCount = trackActiveSessions(sid);
 
-      const loaded = await loadStateFromDb(storage);
+      const loaded = await loadStateFromSupabase(sb);
       if (!loaded.ok) return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: loaded.error });
 
       const data = loaded.data;
       if (!data || !Array.isArray(data.candidates)) {
         const initState = createInitialState();
-        const initSave = await saveStateToDb(storage, initState, false);
+        const initSave = await saveStateToSupabase(sb, initState);
         return res.status(200).json({
           ok: true,
           state: sanitizeStateForClient(initState, isAdmin),
