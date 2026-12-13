@@ -943,6 +943,61 @@ body {
     grid-template-columns: 1fr;
   }
 
+   /* Tambahan Visual Preview untuk Audit Log */
+.audit-new-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  background: rgba(0, 240, 255, 0.16);
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  color: var(--neon-cyan);
+  vertical-align: middle;
+}
+
+.audit-suspect-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fbbf24;
+}
+
+.audit-row-suspect {
+  background: rgba(225, 29, 72, 0.08);
+}
+
+.audit-choice-badge.badge-cyan {
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #38bdf8;
+}
+
+.audit-choice-badge.badge-gold {
+  background: rgba(245, 184, 65, 0.16);
+  border-color: rgba(245, 184, 65, 0.45);
+  color: #fbbf24;
+}
+
+.audit-choice-badge.badge-green {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #34d399;
+}
+
+.btn-cyan {
+  background: linear-gradient(135deg, #06b6d4, #22d3ee);
+  color: #04091a;
+  box-shadow: 0 6px 18px rgba(34, 211, 238, 0.35);
+}
+
   .video-grid {
     grid-template-columns: 1fr;
   }
