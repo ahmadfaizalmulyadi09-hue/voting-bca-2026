@@ -1,18 +1,19 @@
 /* ============================================================================
    SECURE CLIENT BRIDGE — BCA Year-End Celebration 2026
-   Seluruh koneksi database & PIN divalidasi di server (/api/vote).
+   Seluruh koneksi database & PIN divalidasi atomik di server (/api/vote).
    ============================================================================ */
 
 const APP_CONFIG = {
   API_ENDPOINT: "/api/vote",
-  STORAGE_KEY_STATE: "bca_2026_retro_state_v2",
-  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v2",
-  STORAGE_KEY_DEV: "bca_2026_device_id_v2",
+  STORAGE_KEY_STATE: "bca_2026_retro_state_v3",
+  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v3",
+  STORAGE_KEY_DEV: "bca_2026_device_id_v3",
   SESSION_KEY_TAB: "bca_2026_live_sid_v1"
 };
 
 let appState = {
   status: "OPEN",
+  voterMode: "VIP_NO_UNIT",
   candidates: [],
   voters: {},
   recentLogs: []
@@ -75,6 +76,33 @@ async function verifyPinOnServer(pin) {
   }
 }
 
+function applyServerState(data) {
+  if (!data || !data.state) return;
+  appState = {
+    status: data.state.status === "CLOSED" ? "CLOSED" : "OPEN",
+    voterMode: data.state.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
+    candidates: Array.isArray(data.state.candidates) ? data.state.candidates : [],
+    voters: data.state.voters || {},
+    recentLogs: Array.isArray(data.state.recentLogs) ? data.state.recentLogs : []
+  };
+
+  if (typeof data.myVote !== "undefined") {
+    myCloudVote = data.myVote || null;
+    if (myCloudVote && myCloudVote.candidateId) {
+      localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, myCloudVote.candidateId);
+    } else {
+      localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
+    }
+  }
+
+  if (data.onlineCount) {
+    liveOnlineCount = Number(data.onlineCount) || 1;
+  }
+
+  const safeCacheState = { ...appState, voters: {} };
+  localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(safeCacheState));
+}
+
 async function pullFromCloud() {
   try {
     const sid = encodeURIComponent(getLiveSessionId());
@@ -89,19 +117,8 @@ async function pullFromCloud() {
     }
 
     if (data && data.ok && data.state) {
-      appState = data.state;
-      myCloudVote = data.myVote || null;
-      liveOnlineCount = Number(data.onlineCount) || 1;
       lastServerError = "";
-
-      if (myCloudVote && myCloudVote.candidateId) {
-        localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, myCloudVote.candidateId);
-      } else {
-        localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
-      }
-
-      const safeCacheState = { ...appState, voters: {} };
-      localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(safeCacheState));
+      applyServerState(data);
       return true;
     }
   } catch (err) {
@@ -110,32 +127,67 @@ async function pullFromCloud() {
   return false;
 }
 
-async function pushToCloud() {
-  const safeCacheState = { ...appState, voters: {} };
-  localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(safeCacheState));
-  if (!sessionAdminPin) return false;
-
+async function adminApiCall(action, payload = {}) {
+  if (!sessionAdminPin) return { ok: false, reason: "NO_PIN" };
   try {
     const res = await fetch(APP_CONFIG.API_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "admin_sync",
-        pin: sessionAdminPin,
-        payload: { state: appState }
-      })
+      body: JSON.stringify({ action, pin: sessionAdminPin, payload })
     });
     const data = await res.json().catch(() => ({}));
-    if (data && data.ok && data.state) {
-      appState = data.state;
-      if (data.onlineCount) liveOnlineCount = Number(data.onlineCount);
-      return true;
+    if (data && data.ok) {
+      applyServerState(data);
+      return { ok: true, data };
     }
-    lastServerError = data.error || data.reason || `HTTP ${res.status}`;
+    return { ok: false, reason: (data && data.reason) || `HTTP_${res.status}` };
   } catch (err) {
-    lastServerError = "Gagal menyimpan ke server";
+    return { ok: false, reason: "NETWORK_ERROR" };
   }
-  return false;
+}
+
+async function setVotingConfigOnServer(status, voterMode) {
+  const payload = {};
+  if (status) payload.status = status;
+  if (voterMode) payload.voterMode = voterMode;
+  return await adminApiCall("set_voting_config", payload);
+}
+
+async function addCandidateOnServer(title, team, url) {
+  return await adminApiCall("add_candidate", { title, team, url });
+}
+
+async function deleteCandidateOnServer(id) {
+  return await adminApiCall("delete_candidate", { id });
+}
+
+async function resetVotesOnServer() {
+  const res = await adminApiCall("reset_votes", {});
+  if (res.ok) {
+    myCloudVote = null;
+    localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
+  }
+  return res.ok;
+}
+
+async function voidVoteOnServer(targetDevId) {
+  const res = await adminApiCall("void_vote", { devId: targetDevId });
+  if (res.ok && targetDevId === getDeviceId()) {
+    myCloudVote = null;
+    localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
+  }
+  return res.ok;
+}
+
+async function simulateVoteInBackend() {
+  const res = await adminApiCall("simulate_vote", {});
+  if (res.ok && res.data) {
+    if (appState.recentLogs && appState.recentLogs[0]) {
+      lastSeenLogId = appState.recentLogs[0].id;
+    }
+    return res.data.logMsg || "Simulasi suara berhasil dicatat!";
+  }
+  return null;
 }
 
 async function submitVoteToBackend(name, unit, candidateId) {
@@ -152,10 +204,7 @@ async function submitVoteToBackend(name, unit, candidateId) {
     const data = await res.json().catch(() => ({}));
 
     if (data && data.ok) {
-      appState = data.state;
-      myCloudVote = data.myVote || { name, unit, candidateId, ts: Date.now() };
-      if (data.onlineCount) liveOnlineCount = Number(data.onlineCount);
-      localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, candidateId);
+      applyServerState(data);
       if (appState.recentLogs && appState.recentLogs[0]) {
         lastSeenLogId = appState.recentLogs[0].id;
       }
@@ -172,62 +221,4 @@ async function submitVoteToBackend(name, unit, candidateId) {
   } catch (err) {
     return { ok: false, reason: "NETWORK_ERROR" };
   }
-}
-
-async function voidVoteOnServer(targetDevId) {
-  if (!sessionAdminPin || !targetDevId) return false;
-  try {
-    const res = await fetch(APP_CONFIG.API_ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "void_vote",
-        pin: sessionAdminPin,
-        payload: { devId: targetDevId }
-      })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (data && data.ok && data.state) {
-      appState = data.state;
-      if (targetDevId === getDeviceId()) {
-        myCloudVote = null;
-        localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
-      }
-      return true;
-    }
-  } catch (err) {}
-  return false;
-}
-
-async function simulateVoteInBackend() {
-  if (!sessionAdminPin || !appState.candidates || appState.candidates.length === 0) return null;
-  const sampleVoters = [
-    { name: "Rina Wijaya", unit: "CSO" },
-    { name: "Dimas Pratama", unit: "Kredit" },
-    { name: "Sari Indah", unit: "Teller" },
-    { name: "Budi Santoso", unit: "Operasional" },
-    { name: "Nadia Putri", unit: "Prioritas" },
-    { name: "Fajar Nugroho", unit: "Back Office" }
-  ];
-  const pick = appState.candidates[Math.floor(Math.random() * appState.candidates.length)];
-  const who = sampleVoters[Math.floor(Math.random() * sampleVoters.length)];
-  const now = Date.now();
-  const simDevId = "SIM_" + now + "_" + Math.random().toString(36).substring(2, 5).toUpperCase();
-
-  pick.votes = (Number(pick.votes) || 0) + 1;
-  if (!appState.voters) appState.voters = {};
-  appState.voters[simDevId] = {
-    name: who.name,
-    unit: who.unit,
-    candidateId: pick.id,
-    ts: now
-  };
-
-  const logMsg = `${maskTrailingClue(who.name)} (${maskTrailingClue(who.unit)}) telah memberikan suara rahasia! 🤫`;
-  const logEntry = { id: "LOG_" + now, text: logMsg };
-  appState.recentLogs = [logEntry, ...(appState.recentLogs || [])].slice(0, 15);
-  lastSeenLogId = logEntry.id;
-
-  await pushToCloud();
-  return logMsg;
 }
