@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>BCA Serang Year-End Celebration 2026 — Live Video Voting (80s Retro Edition)</title>
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=7" />
 </head>
 <body>
   <div class="retro-bg"></div>
@@ -12,7 +12,6 @@
   <canvas id="confetti-canvas"></canvas>
 
   <div class="app-wrapper">
-    <!-- TOP NAVBAR -->
     <header class="topbar">
       <div class="brand-group">
         <div class="bca-logo-badge" id="secret-logo-trigger" title="BCA KCU Serang">
@@ -45,12 +44,11 @@
       </nav>
     </header>
 
-    <!-- VIEW 1: BILIK VOTING PESERTA -->
     <section id="view-vote">
       <div class="hero-banner">
         <div>
           <h2>🎬 Vote Video Kreatif Terbaik 2026!</h2>
-          <p id="hero-mode-desc">Tonton karya tim favoritmu di bawah ini, isi identitas, lalu klik <strong>Vote Video Ini</strong>. Setiap perangkat hanya memiliki <strong>1 hak suara sah</strong>.</p>
+          <p id="hero-mode-desc">Tonton karya tim favoritmu di bawah ini, isi identitas, lalu klik <strong>Vote Video Ini</strong>.</p>
         </div>
         <button type="button" class="btn-shimmer btn-gold" onclick="openQrModal()">📱 Tampilkan QR Code</button>
       </div>
@@ -64,15 +62,12 @@
           <label for="voter-unit">Divisi / Unit Kerja</label>
           <input type="text" id="voter-unit" class="retro-input" placeholder="Contoh: CSO / Teller / Kredit" oninput="saveVoterProfile()" />
         </div>
-        <div class="vote-status-badge locked" id="voter-status-badge">
-          ⚠️ Isi Nama Terlebih Dahulu
-        </div>
+        <div class="vote-status-badge locked" id="voter-status-badge">⚠️ Isi Nama Terlebih Dahulu</div>
       </div>
 
       <div class="video-grid" id="video-grid"></div>
     </section>
 
-    <!-- VIEW 2: LIVE QUICK COUNT PROYEKTOR -->
     <section id="view-qc" style="display: none;">
       <div class="qc-header-panel">
         <div class="odometer-box">
@@ -98,7 +93,6 @@
       <div class="leaderboard-list" id="leaderboard-list"></div>
     </section>
 
-    <!-- VIEW 3: PANEL ADMINISTRATOR -->
     <section id="view-admin" style="display: none;">
       <div class="admin-card admin-login-card" id="admin-login-box">
         <h3 class="centered-title">🔐 Akses Khusus Panitia</h3>
@@ -108,36 +102,45 @@
       </div>
 
       <div id="admin-dashboard" style="display: none;">
-        <!-- KONTROL UTAMA: SAKLAR BUKA/TUTUP VOTING + PILIH SESI VIP / PARTISIPAN -->
+        <div id="admin-server-alert" class="admin-error-banner" style="display: none;"></div>
+
         <div class="admin-card access-control-card">
           <div class="audit-header-row">
             <div>
-              <h3>🎛️ Kontrol Buka / Tutup Voting &amp; Sesi Pemilih</h3>
-              <p class="admin-help-text audit-sub-note">
-                Atur saklar Buka/Tutup voting dan pilih sesi pemilih (VIP Atasan tanpa Unit Kerja atau Partisipan dengan Unit Kerja).
-              </p>
+              <h3>🎛️ Saklar Buka / Tutup Voting &amp; Sesi Pemilih</h3>
+              <p class="admin-help-text audit-sub-note">Klik saklar untuk membuka/menutup voting, lalu pilih sesi pemilih (VIP Atasan atau Partisipan/Karyawan).</p>
             </div>
             <span class="access-live-badge" id="admin-active-mode-badge">MEMUAT STATUS...</span>
           </div>
 
-          <!-- 1. TOMBOL TOGGLE BUKA / TUTUP VOTING -->
-          <div class="toggle-voting-bar">
-            <button type="button" class="toggle-voting-btn is-open" id="btn-toggle-voting-main" onclick="handleToggleVoting()">
-              🟢 VOTING SEDANG BUKA — Klik untuk TUTUP Voting
+          <div class="hardware-switch-row" id="switch-row-voting" onclick="handleToggleVoting()">
+            <div>
+              <strong id="switch-voting-title">🟢 Status Voting: SEDANG DIBUKA</strong>
+              <div id="switch-voting-desc" class="switch-subtext">Klik saklar di kanan untuk MENUTUP seluruh bilik voting peserta.</div>
+            </div>
+            <button type="button" class="rocker-switch is-on" id="btn-toggle-voting-main" aria-label="Saklar Buka Tutup Voting">
+              <span>BUKA</span>
+              <span class="rocker-knob"></span>
+              <span>TUTUP</span>
             </button>
           </div>
 
-          <!-- 2. PILIH SESI PEMILIH YANG SEDANG AKTIF -->
-          <div class="session-label-caption">PILIH SESI PEMILIH YANG SEDANG AKTIF:</div>
+          <div class="session-label-caption">PILIH SESI PEMILIH YANG SEDANG AKTIF (KLIK SALAH SATU SAKLAR):</div>
           <div class="mode-selector-grid two-modes">
             <button type="button" class="mode-option-btn" id="btn-mode-vip" onclick="handleSetVoterMode('VIP_NO_UNIT')">
-              <span class="mode-icon">👔</span>
+              <div class="mode-header-line">
+                <span class="mode-icon">👔</span>
+                <span class="mode-switch-pill" id="pill-mode-vip">OFF</span>
+              </div>
               <strong>Sesi 1: Jajaran Atasan / VIP</strong>
               <small>Tanpa kolom Divisi / Unit Kerja (cukup isi Nama Lengkap saja)</small>
             </button>
 
             <button type="button" class="mode-option-btn" id="btn-mode-participant" onclick="handleSetVoterMode('PARTICIPANT_WITH_UNIT')">
-              <span class="mode-icon">👥</span>
+              <div class="mode-header-line">
+                <span class="mode-icon">👥</span>
+                <span class="mode-switch-pill" id="pill-mode-participant">OFF</span>
+              </div>
               <strong>Sesi 2: Partisipan / Karyawan</strong>
               <small>Menampilkan kolom Divisi / Unit Kerja (wajib diisi lengkap)</small>
             </button>
@@ -147,9 +150,7 @@
         <div class="admin-two-col">
           <div class="admin-card">
             <h3>☁️ Status Keamanan Server</h3>
-            <p class="admin-help-text">
-              Database dan PIN terkunci aman di <strong>Vercel Environment Variables</strong>.
-            </p>
+            <p class="admin-help-text">Database dan PIN terkunci aman di <strong>Vercel Environment Variables</strong>.</p>
             <div class="flex-row-wrap">
               <button type="button" class="btn-shimmer btn-gold" onclick="handleConnectFirebase()">🔄 Sinkronkan Server</button>
               <button type="button" class="btn-shimmer btn-ghost" onclick="lockAdminSession()">🔒 Kunci Sesi Admin</button>
@@ -159,9 +160,7 @@
 
           <div class="admin-card">
             <h3>📊 Rekap &amp; Pembersihan Data</h3>
-            <p class="admin-help-text">
-              Unduh laporan peringkat atau bersihkan seluruh data uji coba sebelum acara dimulai.
-            </p>
+            <p class="admin-help-text">Unduh laporan peringkat atau bersihkan seluruh data uji coba sebelum acara dimulai.</p>
             <div class="flex-row-wrap">
               <button type="button" class="btn-shimmer btn-ghost" onclick="exportCsv()">📥 Rekap Peringkat (CSV)</button>
               <button type="button" class="btn-shimmer btn-pink" onclick="handleResetVotes()">🗑️ Reset Semua Suara ke 0</button>
@@ -186,18 +185,14 @@
             </div>
             <button type="button" class="btn-shimmer btn-gold" onclick="handleAddCandidate()">+ Tambah Video</button>
           </div>
-
           <div id="admin-candidate-list" class="candidate-list-box"></div>
         </div>
 
-        <!-- MENU KHUSUS ADMIN: AUDIT LOG PEMILIH REALTIME (DIKELOLA OLEH audit.js) -->
         <div class="admin-card" id="bca-audit-card">
           <div class="audit-header-row">
             <div>
               <h3>🕵️ Audit Log Pemilih (Khusus Panitia — Tanpa Sensor) <span class="audit-new-tag">LIVE</span></h3>
-              <p class="admin-help-text audit-sub-note">
-                Pantau traffic pemilih asli secara real-time (auto-refresh tiap 2,5 detik). Tersembunyi dari peserta umum.
-              </p>
+              <p class="admin-help-text audit-sub-note">Pantau traffic pemilih asli secara real-time (auto-refresh tiap 2,5 detik).</p>
             </div>
             <span class="audit-total-pill" id="audit-voter-count">Menampilkan 0 dari 0 Suara</span>
           </div>
@@ -205,12 +200,7 @@
           <div id="audit-legacy-note" class="audit-legacy-banner" style="display: none;"></div>
 
           <div class="audit-toolbar">
-            <input
-              type="text"
-              id="audit-search-input"
-              class="retro-input"
-              placeholder="🔍 Cari nama pemilih, divisi / unit, atau ID..."
-            />
+            <input type="text" id="audit-search-input" class="retro-input" placeholder="🔍 Cari nama pemilih, divisi / unit, atau ID..." />
             <select id="audit-filter-candidate" class="retro-input">
               <option value="ALL">Semua Video Kandidat</option>
             </select>
@@ -233,9 +223,7 @@
                 </tr>
               </thead>
               <tbody id="audit-table-body">
-                <tr>
-                  <td colspan="7" class="audit-empty-cell">Belum ada data suara masuk dari peserta.</td>
-                </tr>
+                <tr><td colspan="7" class="audit-empty-cell">Belum ada data suara masuk dari peserta.</td></tr>
               </tbody>
             </table>
           </div>
@@ -248,32 +236,25 @@
     </footer>
   </div>
 
-  <!-- FLOATING LIVE TRAFFIC TOASTS -->
   <div class="live-toast-stack" id="live-toast-stack"></div>
 
-  <!-- QR SCAN MODAL FOR PROJECTOR -->
   <div class="modal-backdrop" id="qr-modal" onclick="if(event.target===this) closeQrModal()">
     <div class="modal-panel">
       <div class="retro-tag modal-tag">Scan Untuk Vote</div>
       <h3 class="modal-heading">Arahkan Kamera HP Kamu!</h3>
       <p class="modal-subtext">Scan QR Code di bawah ini untuk membuka bilik voting video BCA Serang 2026</p>
-      <div class="qr-white-box">
-        <div id="qr-code-container"></div>
-      </div>
+      <div class="qr-white-box"><div id="qr-code-container"></div></div>
       <div id="qr-url-text" class="qr-url-caption"></div>
       <button type="button" class="btn-shimmer btn-primary full-width" onclick="closeQrModal()">Tutup Layar QR</button>
     </div>
   </div>
 
-  <!-- WINNER REVEAL COUNTDOWN MODAL -->
   <div class="modal-backdrop" id="reveal-modal">
-    <div class="modal-panel reveal-panel-wide">
-      <div id="reveal-stage"></div>
-    </div>
+    <div class="modal-panel reveal-panel-wide"><div id="reveal-stage"></div></div>
   </div>
 
-  <script src="backend.js?v=4"></script>
-  <script src="app.js?v=4"></script>
-  <script src="audit.js?v=4"></script>
+  <script src="backend.js?v=7"></script>
+  <script src="app.js?v=7"></script>
+  <script src="audit.js?v=7"></script>
 </body>
 </html>
