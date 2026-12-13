@@ -35,7 +35,7 @@
 
       <div class="live-traffic-box">
         <span class="pulse-dot"></span>
-        <span id="live-traffic-text">LIVE TRAFFIC: 24 ONLINE</span>
+        <span id="live-traffic-text">LIVE TRAFFIC: 1 ONLINE</span>
       </div>
 
       <nav class="nav-pills">
@@ -65,7 +65,7 @@
           <input type="text" id="voter-unit" class="retro-input" placeholder="Contoh: CSO / Teller / Kredit" oninput="saveVoterProfile()" />
         </div>
         <div class="vote-status-badge" id="voter-status-badge">
-          ✅ Hak Suara: Tersedia (1x)
+          ⚠️ Isi Nama &amp; Unit Kerja Dulu
         </div>
       </div>
 
@@ -148,6 +148,54 @@
           </div>
 
           <div id="admin-candidate-list" class="candidate-list-box"></div>
+        </div>
+
+        <!-- MENU TAMBAHAN KHUSUS ADMIN: AUDIT LOG PEMILIH REALTIME -->
+        <div class="admin-card">
+          <div class="audit-header-row">
+            <div>
+              <h3>🕵️ Audit Log Pemilih (Khusus Panitia — Tanpa Sensor)</h3>
+              <p class="admin-help-text" style="margin-bottom: 0;">
+                Pantau rincian pemilih asli secara real-time (auto-refresh tiap 2,5 detik). Data ini tersembunyi dari peserta umum.
+              </p>
+            </div>
+            <span class="audit-total-pill" id="audit-voter-count">Total: 0 Pemilih</span>
+          </div>
+
+          <div class="audit-toolbar">
+            <input
+              type="text"
+              id="audit-search-input"
+              class="retro-input"
+              placeholder="🔍 Cari nama pemilih atau divisi / unit..."
+              oninput="renderAuditLogTable()"
+            />
+            <select id="audit-filter-candidate" class="retro-input" onchange="renderAuditLogTable()">
+              <option value="ALL">Semua Video Kandidat</option>
+            </select>
+            <button class="btn-shimmer btn-gold" onclick="exportAuditCsv()">📥 Export Log Pemilih (CSV)</button>
+          </div>
+
+          <div class="audit-table-wrap">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Waktu Vote</th>
+                  <th>Nama Lengkap Pemilih</th>
+                  <th>Divisi / Unit</th>
+                  <th>Video yang Dipilih</th>
+                  <th>ID Perangkat</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="audit-table-body">
+                <tr>
+                  <td colspan="7" class="audit-empty-cell">Belum ada data suara masuk.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
