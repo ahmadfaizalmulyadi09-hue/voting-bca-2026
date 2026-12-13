@@ -1,15 +1,28 @@
+const FALLBACK_CANDIDATES = [
+  { id: "vid_1", title: "1. Neon Nights KCU Serang (80s Remix)", team: "Tim Layanan & CSO", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", votes: 0 },
+  { id: "vid_2", title: "2. Mesin Waktu 1986: Teller Bergoyang", team: "Tim Operasional & Teller", url: "https://www.youtube.com/watch?v=3JZ_D3ELwOQ", votes: 0 }
+];
+
 const APP_CONFIG = {
   API_ENDPOINT: "/api/vote",
-  STORAGE_KEY_STATE: "bca_2026_retro_state_v7",
-  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v7",
-  STORAGE_KEY_DEV: "bca_2026_device_id_v7",
-  SESSION_KEY_TAB: "bca_2026_live_sid_v1"
+  STORAGE_KEY_STATE: "bca_2026_retro_state_v8",
+  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v8",
+  STORAGE_KEY_DEV: "bca_2026_device_id_v8",
+  SESSION_KEY_TAB: "bca_2026_live_sid_v1",
+  SESSION_KEY_PIN: "bca_2026_admin_pin_v1"
 };
 
-let appState = { status: "OPEN", voterMode: "VIP_NO_UNIT", candidates: [], voters: {}, recentLogs: [] };
+let appState = {
+  status: "OPEN",
+  voterMode: "VIP_NO_UNIT",
+  candidates: FALLBACK_CANDIDATES,
+  voters: {},
+  recentLogs: []
+};
+
 let myCloudVote = null;
 let lastSeenLogId = "";
-let sessionAdminPin = "";
+let sessionAdminPin = sessionStorage.getItem(APP_CONFIG.SESSION_KEY_PIN) || "";
 let liveOnlineCount = 0;
 let lastServerError = "";
 let isMutationInFlight = false;
@@ -39,21 +52,33 @@ async function verifyPinOnServer(pin) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "verify_pin", pin })
     });
-    if (res.ok) { sessionAdminPin = pin; return { ok: true }; }
-    const data = await res.json().catch(() => ({}));
-    return { ok: false, reason: res.status === 404 ? "API_NOT_FOUND" : (data.reason || "INVALID_PIN"), detail: data.error || "" };
+    const rawText = await res.text();
+    let data = {};
+    try { data = JSON.parse(rawText); } catch (e) {}
+
+    if (res.ok && data.ok) {
+      sessionAdminPin = pin;
+      sessionStorage.setItem(APP_CONFIG.SESSION_KEY_PIN, pin);
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      reason: res.status === 404 ? "API_NOT_FOUND" : (data.reason || `HTTP_${res.status}`),
+      detail: data.error || rawText.slice(0, 140) || `HTTP ${res.status}`
+    };
   } catch (err) {
-    return { ok: false, reason: "NETWORK_ERROR" };
+    return { ok: false, reason: "NETWORK_ERROR", detail: err.message || "Gagal menghubungi /api/vote" };
   }
 }
 
 function applyServerState(data) {
   if (!data || !data.state) return;
   const rawVoters = data.state.voters;
+  const serverCandidates = Array.isArray(data.state.candidates) ? data.state.candidates : [];
   appState = {
     status: data.state.status === "CLOSED" ? "CLOSED" : "OPEN",
     voterMode: data.state.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
-    candidates: Array.isArray(data.state.candidates) ? data.state.candidates : [],
+    candidates: serverCandidates.length > 0 ? serverCandidates : appState.candidates,
     voters: rawVoters && typeof rawVoters === "object" && !Array.isArray(rawVoters) ? rawVoters : {},
     recentLogs: Array.isArray(data.state.recentLogs) ? data.state.recentLogs : []
   };
@@ -74,18 +99,28 @@ async function pullFromCloud() {
     const devId = encodeURIComponent(getDeviceId());
     const pinParam = sessionAdminPin ? `&pin=${encodeURIComponent(sessionAdminPin)}` : "";
     const res = await fetch(`${APP_CONFIG.API_ENDPOINT}?sid=${sid}&devId=${devId}${pinParam}&t=${Date.now()}`, { cache: "no-store" });
-    const data = await res.json().catch(() => ({}));
+    const rawText = await res.text();
+    let data = {};
+    try { data = JSON.parse(rawText); } catch (e) {}
+
     if (isMutationInFlight) return false;
-    if (!res.ok) { lastServerError = data.error || data.reason || `HTTP ${res.status}`; return false; }
-    if (data && data.ok && data.state) { lastServerError = ""; applyServerState(data); return true; }
+    if (!res.ok) {
+      lastServerError = data.error || data.reason || `HTTP ${res.status}: ${rawText.slice(0, 100)}`;
+      return false;
+    }
+    if (data && data.ok && data.state) {
+      lastServerError = "";
+      applyServerState(data);
+      return true;
+    }
   } catch (err) {
-    lastServerError = "Koneksi terputus";
+    lastServerError = err.message || "Koneksi terputus";
   }
   return false;
 }
 
 async function adminApiCall(action, payload = {}) {
-  if (!sessionAdminPin) return { ok: false, reason: "NO_PIN", error: "Sesi admin terkunci." };
+  if (!sessionAdminPin) return { ok: false, reason: "NO_PIN", error: "Sesi admin terkunci. Silakan login ulang." };
   isMutationInFlight = true;
   try {
     const res = await fetch(APP_CONFIG.API_ENDPOINT, {
@@ -93,9 +128,16 @@ async function adminApiCall(action, payload = {}) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, pin: sessionAdminPin, payload })
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data && data.ok) { lastServerError = ""; applyServerState(data); return { ok: true, data }; }
-    const errMsg = (data && (data.error || data.reason)) || `HTTP ${res.status}`;
+    const rawText = await res.text();
+    let data = {};
+    try { data = JSON.parse(rawText); } catch (e) {}
+
+    if (res.ok && data && data.ok) {
+      lastServerError = "";
+      applyServerState(data);
+      return { ok: true, data };
+    }
+    const errMsg = (data && (data.error || data.reason)) || `HTTP ${res.status}: ${rawText.slice(0, 120)}`;
     lastServerError = errMsg;
     return { ok: false, reason: (data && data.reason) || `HTTP_${res.status}`, error: errMsg };
   } catch (err) {
@@ -141,7 +183,10 @@ async function submitVoteToBackend(name, unit, candidateId) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "vote", pin: sessionAdminPin || "", payload: { devId, name, unit, candidateId } })
     });
-    const data = await res.json().catch(() => ({}));
+    const rawText = await res.text();
+    let data = {};
+    try { data = JSON.parse(rawText); } catch (e) {}
+
     if (res.ok && data && data.ok) {
       lastServerError = "";
       applyServerState(data);
@@ -154,7 +199,11 @@ async function submitVoteToBackend(name, unit, candidateId) {
       await pullFromCloud();
       return { ok: false, reason: "ALREADY_VOTED" };
     }
-    return { ok: false, reason: (data && data.reason) || "ERROR", error: (data && (data.error || data.reason)) || `HTTP ${res.status}` };
+    return {
+      ok: false,
+      reason: (data && data.reason) || `HTTP_${res.status}`,
+      error: (data && (data.error || data.reason)) || `HTTP ${res.status}: ${rawText.slice(0, 120)}`
+    };
   } catch (err) {
     return { ok: false, reason: "NETWORK_ERROR", error: err.message || "Koneksi terputus" };
   } finally {
