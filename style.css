@@ -1,6 +1,6 @@
 /* ============================================================================
    BCA KCU SERANG — YEAR-END CELEBRATION 2026 (80s RETRO EDITION)
-   Complete Stylesheet (Voting Booth + Secret BarChart + 3-Mode Access + Audit)
+   Complete Stylesheet (Voting Booth + Secret BarChart + Toggle Access + Audit)
    ============================================================================ */
 
 :root {
@@ -539,7 +539,7 @@ body {
 
 /* Mini Bar Chart di bawah kartu video */
 .card-barchart-box {
-  padding-top: 6px;
+  padding-top: 10px;
 }
 
 .card-bar-meta {
@@ -734,7 +734,7 @@ body {
 }
 
 /* ============================================================================
-   ADMIN PANEL & 3-MODE VOTING ACCESS CONTROL
+   ADMIN PANEL: TOGGLE BUKA/TUTUP VOTING & SESSION MODE SELECTOR
    ============================================================================ */
 .admin-card {
   padding: 22px 24px;
@@ -758,7 +758,7 @@ body {
 }
 
 .access-control-card {
-  border-color: rgba(0, 240, 255, 0.3);
+  border-color: rgba(0, 240, 255, 0.32);
 }
 
 .access-live-badge {
@@ -778,9 +778,46 @@ body {
   color: #fda4af;
 }
 
-.mode-selector-grid {
+.toggle-voting-bar {
+  margin-bottom: 16px;
+}
+
+.toggle-voting-btn {
+  width: 100%;
+  padding: 15px 20px;
+  border-radius: 14px;
+  border: 2px solid rgba(34, 197, 94, 0.55);
+  background: linear-gradient(135deg, rgba(22, 163, 74, 0.28), rgba(14, 165, 233, 0.22));
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.toggle-voting-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(34, 197, 94, 0.25);
+}
+
+.toggle-voting-btn.is-closed {
+  border-color: rgba(255, 42, 133, 0.65);
+  background: linear-gradient(135deg, rgba(225, 29, 72, 0.35), rgba(255, 42, 133, 0.2));
+  box-shadow: 0 8px 24px rgba(255, 42, 133, 0.24);
+}
+
+.session-label-caption {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: var(--neon-cyan);
+  margin-bottom: 10px;
+}
+
+.mode-selector-grid.two-modes {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
 
@@ -805,14 +842,8 @@ body {
 
 .mode-option-btn.active-mode {
   border: 2px solid var(--neon-cyan);
-  background: linear-gradient(135deg, rgba(0, 91, 170, 0.35), rgba(0, 240, 255, 0.12));
-  box-shadow: 0 0 22px rgba(0, 240, 255, 0.2);
-}
-
-.mode-option-btn.mode-close-btn.active-mode {
-  border: 2px solid var(--neon-pink);
-  background: linear-gradient(135deg, rgba(225, 29, 72, 0.32), rgba(255, 42, 133, 0.14));
-  box-shadow: 0 0 22px rgba(255, 42, 133, 0.24);
+  background: linear-gradient(135deg, rgba(0, 91, 170, 0.38), rgba(0, 240, 255, 0.14));
+  box-shadow: 0 0 22px rgba(0, 240, 255, 0.22);
 }
 
 .mode-icon {
@@ -954,7 +985,7 @@ body {
 
 .audit-toolbar {
   display: grid;
-  grid-template-columns: 1.4fr 1fr auto auto;
+  grid-template-columns: 1.3fr 1fr auto auto auto;
   gap: 10px;
   margin-bottom: 14px;
 }
@@ -1202,7 +1233,7 @@ body {
   .voter-bar,
   .voter-bar.vip-single-col,
   .admin-two-col,
-  .mode-selector-grid,
+  .mode-selector-grid.two-modes,
   .audit-toolbar,
   .video-grid {
     grid-template-columns: 1fr;
