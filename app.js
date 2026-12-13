@@ -234,7 +234,7 @@ function renderVotingCardsStructure() {
   const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
   if (candidates.length === 0) {
     lastRenderedCandidateSig = "";
-    grid.innerHTML = `<div class="admin-card" style="grid-column:1/-1;text-align:center;padding:32px;"><h3>⏳ Memuat Daftar Video Peserta...</h3></div>`;
+    grid.innerHTML = `<div class="admin-card" style="grid-column:1/-1;text-align:center;padding:32px;"><h3>⏳ Belum ada video peserta terdaftar.</h3></div>`;
     return;
   }
   const sig = candidates.map(c => `${c.id}::${c.title}::${c.team}::${c.url}`).join("||");
@@ -496,31 +496,48 @@ async function handleSetVoterMode(voterMode) {
   }
 }
 
+function activateUnlockedAdminUi() {
+  isAdminUnlocked = true;
+  const navAdmin = document.getElementById("nav-admin");
+  if (navAdmin) navAdmin.style.display = "inline-block";
+  document.getElementById("admin-login-box").style.display = "none";
+  document.getElementById("admin-dashboard").style.display = "block";
+  document.getElementById("btn-sim-vote").style.display = "inline-flex";
+}
+
 async function verifyAdminPin() {
   const val = document.getElementById("admin-pin-input").value.trim();
-  if (!val) { alert("Masukkan PIN rahasia panitia terlebih dahulu."); return; }
+  const errBox = document.getElementById("admin-login-error");
+  const btn = document.getElementById("btn-admin-login");
+  if (errBox) errBox.style.display = "none";
+  if (!val) {
+    if (errBox) { errBox.style.display = "block"; errBox.innerText = "Masukkan PIN rahasia panitia terlebih dahulu."; }
+    return;
+  }
+
+  if (btn) { btn.disabled = true; btn.innerText = "⏳ Memeriksa PIN..."; }
   const res = await verifyPinOnServer(val);
+  if (btn) { btn.disabled = false; btn.innerText = "Buka Dashboard Admin"; }
+
   if (res.ok) {
-    isAdminUnlocked = true;
     document.getElementById("admin-pin-input").value = "";
-    document.getElementById("admin-login-box").style.display = "none";
-    document.getElementById("admin-dashboard").style.display = "block";
-    document.getElementById("btn-sim-vote").style.display = "inline-flex";
+    activateUnlockedAdminUi();
     const ok = await pullFromCloud();
     updateSyncLabels(ok);
     renderAll();
-  } else if (res.reason === "LOCKED_TEMP") {
-    alert("Terlalu banyak percobaan salah! Tunggu 1 menit.");
-  } else if (res.reason === "API_NOT_FOUND") {
-    alert("Endpoint /api/vote tidak ditemukan! Pastikan file api/vote.js sudah ter-commit.");
   } else {
-    alert("PIN salah! Pastikan sesuai ADMIN_PIN di Vercel.");
+    let msg = "PIN salah! Pastikan sesuai ADMIN_PIN di Vercel (default: 2026).";
+    if (res.reason === "LOCKED_TEMP") msg = "Terlalu banyak percobaan salah! Tunggu 1 menit.";
+    else if (res.reason === "API_NOT_FOUND") msg = "Endpoint /api/vote tidak ditemukan (404). Pastikan folder api/vote.js ter-deploy di Vercel.";
+    else if (res.reason && res.reason.startsWith("HTTP_5")) msg = `Server Error (${res.detail}). Periksa file api/vote.js di Vercel.`;
+    if (errBox) { errBox.style.display = "block"; errBox.innerText = msg; }
   }
 }
 
 function lockAdminSession() {
   isAdminUnlocked = false;
   sessionAdminPin = "";
+  sessionStorage.removeItem(APP_CONFIG.SESSION_KEY_PIN);
   appState.voters = {};
   document.getElementById("admin-dashboard").style.display = "none";
   document.getElementById("admin-login-box").style.display = "block";
@@ -533,7 +550,7 @@ async function handleConnectFirebase() {
   const ok = await pullFromCloud();
   updateSyncLabels(ok);
   renderAll();
-  alert(ok ? "Sinkronisasi server berhasil!" : `Gagal terhubung: ${lastServerError || "Periksa NPOINT_URL di Vercel."}`);
+  alert(ok ? "Sinkronisasi server & database npoint.io berhasil!" : `Gagal terhubung ke database:\n${lastServerError || "Periksa NPOINT_URL di Vercel."}`);
 }
 
 async function handleAddCandidate() {
@@ -608,12 +625,25 @@ function fireConfetti() {
 async function bootstrapApp() {
   loadVoterProfile();
   setupSecretAdminTrigger();
+  try {
+    const localRaw = localStorage.getItem(APP_CONFIG.STORAGE_KEY_STATE);
+    if (localRaw) {
+      const parsed = JSON.parse(localRaw);
+      if (parsed && Array.isArray(parsed.candidates) && parsed.candidates.length > 0) appState = parsed;
+    }
+  } catch (e) {}
+
+  if (sessionAdminPin) {
+    const valid = await verifyPinOnServer(sessionAdminPin);
+    if (valid.ok) activateUnlockedAdminUi();
+    else { sessionAdminPin = ""; sessionStorage.removeItem(APP_CONFIG.SESSION_KEY_PIN); }
+  }
+
+  renderAll();
   const connected = await pullFromCloud();
   updateSyncLabels(connected);
-  if (!connected) {
-    try { const localRaw = localStorage.getItem(APP_CONFIG.STORAGE_KEY_STATE); if (localRaw) appState = JSON.parse(localRaw); } catch (e) {}
-  }
   renderAll();
+
   setInterval(async () => {
     const updated = await pullFromCloud();
     updateSyncLabels(updated);
