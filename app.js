@@ -14,6 +14,14 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function maskTrailingClueUi(str) {
+  const clean = String(str || "").trim();
+  if (!clean) return "***";
+  if (clean.length === 1) return "*";
+  if (clean.length === 2) return "*" + clean.slice(-1);
+  return "*".repeat(clean.length - 2) + clean.slice(-2);
+}
+
 /* Built-in Zero-Dependency QR Code SVG Generator (ISO/IEC 18004 Byte Mode, EC-L) */
 const QrSvgEngine = (() => {
   const GF_EXP = new Uint8Array(512);
@@ -279,7 +287,10 @@ function switchView(view) {
   document.getElementById("nav-admin").classList.toggle("active", view === "admin");
 
   if (view === "qc") renderQuickCount();
-  if (view === "admin" && isAdminUnlocked) renderAdminCandidates();
+  if (view === "admin" && isAdminUnlocked) {
+    renderAdminCandidates();
+    renderAuditLogTable();
+  }
 }
 
 function checkNewLiveToast() {
@@ -293,11 +304,23 @@ function checkNewLiveToast() {
   }
 }
 
+function sanitizeSecretToastText(rawText) {
+  const str = String(rawText || "").trim();
+  const legacyMatch = str.match(/^(.+?)\s*\((.+?)\)\s*memilih\s*".*"$/i);
+  if (legacyMatch) {
+    const mName = maskTrailingClueUi(legacyMatch[1]);
+    const mUnit = maskTrailingClueUi(legacyMatch[2]);
+    return `${mName} (${mUnit}) telah memberikan suara rahasia! 🤫`;
+  }
+  return str;
+}
+
 function spawnLiveToast(text) {
   const stack = document.getElementById("live-toast-stack");
   const item = document.createElement("div");
+  const safeMsg = sanitizeSecretToastText(text);
   item.className = "live-toast";
-  item.innerHTML = `⚡ <strong>LIVE VOTE:</strong> ${escapeHtml(text)}`;
+  item.innerHTML = `⚡ <strong>LIVE VOTE:</strong> ${escapeHtml(safeMsg)}`;
   stack.prepend(item);
 
   setTimeout(() => {
@@ -340,7 +363,10 @@ function updateSyncLabels(isConnected) {
 function renderAll() {
   renderVotingCards();
   renderQuickCount();
-  if (isAdminUnlocked) renderAdminCandidates();
+  if (isAdminUnlocked) {
+    renderAdminCandidates();
+    renderAuditLogTable();
+  }
 }
 
 function renderVotingCards() {
@@ -348,7 +374,8 @@ function renderVotingCards() {
   const devId = getDeviceId();
   const myVotedId =
     localStorage.getItem(APP_CONFIG.STORAGE_KEY_VOTED) ||
-    (appState.voters[devId] && appState.voters[devId].candidateId) ||
+    (myCloudVote && myCloudVote.candidateId) ||
+    (appState.voters && appState.voters[devId] && appState.voters[devId].candidateId) ||
     "";
   const badge = document.getElementById("voter-status-badge");
 
@@ -471,6 +498,10 @@ async function castVote(candidateId) {
     return;
   }
 
+  if (isAdminUnlocked) {
+    await pullFromCloud();
+  }
+
   fireConfetti();
   spawnLiveToast(result.logMsg);
   renderAll();
@@ -529,6 +560,7 @@ async function handleSimulateVote() {
   spawnLiveToast(logMsg);
   renderQuickCount();
   updateVoteCountsOnly();
+  renderAuditLogTable();
 }
 
 function openQrModal() {
@@ -632,6 +664,7 @@ async function verifyAdminPin() {
     const ok = await pullFromCloud();
     updateSyncLabels(ok);
     renderAdminCandidates();
+    renderAuditLogTable();
   } else if (res.reason === "LOCKED_TEMP") {
     alert("Terlalu banyak percobaan salah! Tunggu 1 menit sebelum mencoba kembali.");
   } else if (res.reason === "API_NOT_FOUND") {
@@ -646,6 +679,7 @@ async function verifyAdminPin() {
 function lockAdminSession() {
   isAdminUnlocked = false;
   sessionAdminPin = "";
+  appState.voters = {};
   document.getElementById("admin-dashboard").style.display = "none";
   document.getElementById("admin-login-box").style.display = "block";
   document.getElementById("btn-sim-vote").style.display = "none";
@@ -718,11 +752,164 @@ function renderAdminCandidates() {
     .join("");
 }
 
+/* ============================================================================
+   AUDIT LOG PEMILIH REALTIME (ADMIN ONLY)
+   ============================================================================ */
+function formatVoteTime(ts) {
+  const num = Number(ts);
+  if (!num) return "-";
+  const d = new Date(num);
+  return d.toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  });
+}
+
+function getCandidateTitleMap() {
+  const map = {};
+  (appState.candidates || []).forEach((c, idx) => {
+    map[c.id] = `#0${idx + 1} — ${c.title}`;
+  });
+  return map;
+}
+
+function renderAuditLogTable() {
+  if (!isAdminUnlocked) return;
+  const tbody = document.getElementById("audit-table-body");
+  const countBadge = document.getElementById("audit-voter-count");
+  const filterSelect = document.getElementById("audit-filter-candidate");
+  const searchInput = document.getElementById("audit-search-input");
+  if (!tbody || !filterSelect) return;
+
+  const currentFilter = filterSelect.value || "ALL";
+  const optionsHtml = ['<option value="ALL">Semua Video Kandidat</option>']
+    .concat(
+      (appState.candidates || []).map(
+        (c, i) => `<option value="${escapeHtml(c.id)}">#0${i + 1} — ${escapeHtml(c.title)}</option>`
+      )
+    )
+    .join("");
+  filterSelect.innerHTML = optionsHtml;
+  filterSelect.value = currentFilter;
+
+  const candMap = getCandidateTitleMap();
+  const rawEntries = Object.entries(appState.voters || {}).map(([devId, info]) => ({
+    devId,
+    name: (info && info.name) || "-",
+    unit: (info && info.unit) || "-",
+    candidateId: (info && info.candidateId) || "",
+    ts: Number(info && info.ts) || 0
+  }));
+
+  rawEntries.sort((a, b) => b.ts - a.ts);
+  if (countBadge) {
+    countBadge.innerText = `Total: ${rawEntries.length} Pemilih`;
+  }
+
+  const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
+  const filtered = rawEntries.filter(row => {
+    const matchCand = currentFilter === "ALL" || row.candidateId === currentFilter;
+    const matchQuery =
+      !query ||
+      row.name.toLowerCase().includes(query) ||
+      row.unit.toLowerCase().includes(query) ||
+      row.devId.toLowerCase().includes(query);
+    return matchCand && matchQuery;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7" class="audit-empty-cell">
+          ${rawEntries.length === 0 ? "Belum ada data suara masuk dari peserta." : "Tidak ada data pemilih yang cocok dengan pencarian."}
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((row, index) => {
+      const choiceLabel = candMap[row.candidateId] || row.candidateId || "Video Terhapus";
+      const shortDev = row.devId.length > 14 ? row.devId.slice(0, 14) + "…" : row.devId;
+      return `
+        <tr>
+          <td>${index + 1}</td>
+          <td>${escapeHtml(formatVoteTime(row.ts))}</td>
+          <td><strong style="color: #fff;">${escapeHtml(row.name)}</strong></td>
+          <td>${escapeHtml(row.unit)}</td>
+          <td><span class="audit-choice-badge">${escapeHtml(choiceLabel)}</span></td>
+          <td><span class="audit-dev-code" title="${escapeHtml(row.devId)}">${escapeHtml(shortDev)}</span></td>
+          <td>
+            <button class="btn-shimmer btn-pink btn-void-sm" onclick="handleVoidVote('${escapeHtml(row.devId)}')">
+              Anulir
+            </button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function handleVoidVote(targetDevId) {
+  if (!isAdminUnlocked) return;
+  const voter = appState.voters && appState.voters[targetDevId];
+  const label = voter ? `${voter.name} (${voter.unit})` : targetDevId;
+  if (!confirm(`Anulir suara milik "${label}"?\n\nPoin video yang dipilih akan otomatis dikurangi 1 dan perangkat tersebut bisa memilih ulang.`)) {
+    return;
+  }
+
+  const ok = await voidVoteOnServer(targetDevId);
+  if (ok) {
+    renderAll();
+    alert(`Suara milik "${label}" berhasil dianulir.`);
+  } else {
+    alert("Gagal menganulir suara di server. Coba sinkronkan ulang server.");
+  }
+}
+
+function exportAuditCsv() {
+  if (!isAdminUnlocked) return;
+  const candMap = getCandidateTitleMap();
+  const entries = Object.entries(appState.voters || {})
+    .map(([devId, info]) => ({
+      devId,
+      name: (info && info.name) || "-",
+      unit: (info && info.unit) || "-",
+      candidateId: (info && info.candidateId) || "",
+      ts: Number(info && info.ts) || 0
+    }))
+    .sort((a, b) => b.ts - a.ts);
+
+  const rows = [["No", "Waktu Vote", "Nama Lengkap Pemilih", "Divisi / Unit", "Video yang Dipilih", "ID Perangkat"]];
+  entries.forEach((row, idx) => {
+    const choiceLabel = candMap[row.candidateId] || row.candidateId || "-";
+    rows.push([
+      idx + 1,
+      `"${formatVoteTime(row.ts)}"`,
+      `"${row.name.replace(/"/g, '""')}"`,
+      `"${row.unit.replace(/"/g, '""')}"`,
+      `"${choiceLabel.replace(/"/g, '""')}"`,
+      `"${row.devId}"`
+    ]);
+  });
+
+  const csvContent = "data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n");
+  const link = document.createElement("a");
+  link.setAttribute("href", encodeURI(csvContent));
+  link.setAttribute("download", "Audit_Log_Pemilih_BCA_2026.csv");
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 async function handleResetVotes() {
   if (!confirm("Bersihkan semua suara uji coba menjadi 0 dan buka kunci voting?")) return;
   appState.candidates.forEach(c => (c.votes = 0));
   appState.voters = {};
   appState.recentLogs = [];
+  myCloudVote = null;
   localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
   await pushToCloud();
   renderAll();
@@ -808,6 +995,9 @@ async function bootstrapApp() {
       renderQuickCount();
       updateVoteCountsOnly();
       renderVotingCards();
+      if (isAdminUnlocked) {
+        renderAuditLogTable();
+      }
     }
   }, 2500);
 }
