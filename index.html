@@ -39,9 +39,9 @@
       </div>
 
       <nav class="nav-pills">
-        <button class="nav-btn active" id="nav-vote" onclick="switchView('vote')">🗳️ Bilik Voting</button>
-        <button class="nav-btn" id="nav-qc" onclick="switchView('qc')">📊 Live Quick Count</button>
-        <button class="nav-btn" id="nav-admin" style="display: none;" onclick="switchView('admin')">🔐 Admin</button>
+        <button type="button" class="nav-btn active" id="nav-vote" onclick="switchView('vote')">🗳️ Bilik Voting</button>
+        <button type="button" class="nav-btn" id="nav-qc" onclick="switchView('qc')">📊 Live Quick Count</button>
+        <button type="button" class="nav-btn" id="nav-admin" style="display: none;" onclick="switchView('admin')">🔐 Admin</button>
       </nav>
     </header>
 
@@ -52,7 +52,7 @@
           <h2>🎬 Vote Video Kreatif Terbaik 2026!</h2>
           <p>Tonton karya tim favoritmu di bawah ini, isi nama &amp; divisi, lalu klik <strong>Vote Video Ini</strong>. Setiap perangkat hanya memiliki <strong>1 hak suara sah</strong>.</p>
         </div>
-        <button class="btn-shimmer btn-gold" onclick="openQrModal()">📱 Tampilkan QR Code</button>
+        <button type="button" class="btn-shimmer btn-gold" onclick="openQrModal()">📱 Tampilkan QR Code</button>
       </div>
 
       <div class="voter-bar">
@@ -64,7 +64,7 @@
           <label for="voter-unit">Divisi / Unit Kerja</label>
           <input type="text" id="voter-unit" class="retro-input" placeholder="Contoh: CSO / Teller / Kredit" oninput="saveVoterProfile()" />
         </div>
-        <div class="vote-status-badge" id="voter-status-badge">
+        <div class="vote-status-badge locked" id="voter-status-badge">
           ⚠️ Isi Nama &amp; Unit Kerja Dulu
         </div>
       </div>
@@ -88,10 +88,10 @@
         </div>
 
         <div class="qc-controls">
-          <button class="btn-shimmer btn-gold" onclick="openQrModal()">📱 QR Scan Layar</button>
-          <button class="btn-shimmer btn-primary" onclick="toggleFullscreen()">⛶ Fullscreen Proyektor</button>
-          <button class="btn-shimmer btn-ghost" id="btn-sim-vote" style="display: none;" onclick="handleSimulateVote()">⚡ Simulasi Vote</button>
-          <button class="btn-shimmer btn-pink" onclick="startWinnerReveal()">🚀 Reveal Pemenang</button>
+          <button type="button" class="btn-shimmer btn-gold" onclick="openQrModal()">📱 QR Scan Layar</button>
+          <button type="button" class="btn-shimmer btn-primary" onclick="toggleFullscreen()">⛶ Fullscreen Proyektor</button>
+          <button type="button" class="btn-shimmer btn-ghost" id="btn-sim-vote" style="display: none;" onclick="handleSimulateVote()">⚡ Simulasi Vote</button>
+          <button type="button" class="btn-shimmer btn-pink" onclick="startWinnerReveal()">🚀 Reveal Pemenang</button>
         </div>
       </div>
 
@@ -104,7 +104,7 @@
         <h3 class="centered-title">🔐 Akses Khusus Panitia</h3>
         <p class="admin-desc">Masukkan PIN Rahasia Panitia yang diatur di server Vercel.</p>
         <input type="password" id="admin-pin-input" class="retro-input pin-field" placeholder="Masukkan PIN Admin" onkeydown="if(event.key==='Enter') verifyAdminPin()" />
-        <button class="btn-shimmer btn-primary full-width" onclick="verifyAdminPin()">Buka Dashboard Admin</button>
+        <button type="button" class="btn-shimmer btn-primary full-width" onclick="verifyAdminPin()">Buka Dashboard Admin</button>
       </div>
 
       <div id="admin-dashboard" style="display: none;">
@@ -114,8 +114,8 @@
             Koneksi database dan PIN terkunci aman di <strong>Vercel Environment Variables</strong> sehingga tidak dapat dilihat peserta.
           </p>
           <div class="flex-row-wrap">
-            <button class="btn-shimmer btn-gold" onclick="handleConnectFirebase()">🔄 Sinkronkan Ulang Server</button>
-            <button class="btn-shimmer btn-ghost" onclick="lockAdminSession()">🔒 Kunci Sesi Admin</button>
+            <button type="button" class="btn-shimmer btn-gold" onclick="handleConnectFirebase()">🔄 Sinkronkan Ulang Server</button>
+            <button type="button" class="btn-shimmer btn-ghost" onclick="lockAdminSession()">🔒 Kunci Sesi Admin</button>
           </div>
           <div id="firebase-conn-status" class="conn-status-text"></div>
         </div>
@@ -123,9 +123,9 @@
         <div class="admin-card">
           <h3>🎛️ Kontrol Status Voting &amp; Rekap Data</h3>
           <div class="flex-row-wrap">
-            <button class="btn-shimmer btn-primary" id="btn-toggle-voting" onclick="handleToggleVoting()">Status Voting: BUKA (Klik untuk Tutup)</button>
-            <button class="btn-shimmer btn-ghost" onclick="exportCsv()">📥 Download Rekap CSV</button>
-            <button class="btn-shimmer btn-pink" onclick="handleResetVotes()">🗑️ Reset Semua Suara ke 0</button>
+            <button type="button" class="btn-shimmer btn-primary" id="btn-toggle-voting" onclick="handleToggleVoting()">Status Voting: BUKA (Klik untuk Tutup)</button>
+            <button type="button" class="btn-shimmer btn-ghost" onclick="exportCsv()">📥 Download Rekap CSV</button>
+            <button type="button" class="btn-shimmer btn-pink" onclick="handleResetVotes()">🗑️ Reset Semua Suara ke 0</button>
           </div>
         </div>
 
@@ -144,18 +144,18 @@
               <label for="new-vid-url">Link Video (YouTube / Google Drive / MP4)</label>
               <input type="text" id="new-vid-url" class="retro-input" placeholder="https://youtu.be/..." />
             </div>
-            <button class="btn-shimmer btn-gold" onclick="handleAddCandidate()">+ Tambah Video</button>
+            <button type="button" class="btn-shimmer btn-gold" onclick="handleAddCandidate()">+ Tambah Video</button>
           </div>
 
           <div id="admin-candidate-list" class="candidate-list-box"></div>
         </div>
 
-        <!-- MENU TAMBAHAN KHUSUS ADMIN: AUDIT LOG PEMILIH REALTIME -->
-        <div class="admin-card">
+        <!-- MENU KHUSUS ADMIN: AUDIT LOG PEMILIH REALTIME (DIKELOLA OLEH audit.js) -->
+        <div class="admin-card" id="bca-audit-card">
           <div class="audit-header-row">
             <div>
               <h3>🕵️ Audit Log Pemilih (Khusus Panitia — Tanpa Sensor)</h3>
-              <p class="admin-help-text" style="margin-bottom: 0;">
+              <p class="admin-help-text audit-sub-note">
                 Pantau rincian pemilih asli secara real-time (auto-refresh tiap 2,5 detik). Data ini tersembunyi dari peserta umum.
               </p>
             </div>
@@ -167,13 +167,13 @@
               type="text"
               id="audit-search-input"
               class="retro-input"
-              placeholder="🔍 Cari nama pemilih atau divisi / unit..."
-              oninput="renderAuditLogTable()"
+              placeholder="🔍 Cari nama pemilih, divisi / unit, atau ID..."
             />
-            <select id="audit-filter-candidate" class="retro-input" onchange="renderAuditLogTable()">
+            <select id="audit-filter-candidate" class="retro-input">
               <option value="ALL">Semua Video Kandidat</option>
             </select>
-            <button class="btn-shimmer btn-gold" onclick="exportAuditCsv()">📥 Export Log Pemilih (CSV)</button>
+            <button type="button" class="btn-shimmer btn-ghost" id="audit-btn-refresh">🔄 Refresh</button>
+            <button type="button" class="btn-shimmer btn-gold" id="audit-btn-export">📥 Export Log CSV</button>
           </div>
 
           <div class="audit-table-wrap">
@@ -218,7 +218,7 @@
         <div id="qr-code-container"></div>
       </div>
       <div id="qr-url-text" class="qr-url-caption"></div>
-      <button class="btn-shimmer btn-primary full-width" onclick="closeQrModal()">Tutup Layar QR</button>
+      <button type="button" class="btn-shimmer btn-primary full-width" onclick="closeQrModal()">Tutup Layar QR</button>
     </div>
   </div>
 
@@ -231,5 +231,6 @@
 
   <script src="backend.js"></script>
   <script src="app.js"></script>
+  <script src="audit.js"></script>
 </body>
 </html>
