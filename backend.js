@@ -18,6 +18,7 @@ let appState = {
   recentLogs: []
 };
 
+let myCloudVote = null;
 let lastSeenLogId = "";
 let sessionAdminPin = "";
 let liveOnlineCount = 0;
@@ -73,7 +74,9 @@ async function verifyPinOnServer(pin) {
 async function pullFromCloud() {
   try {
     const sid = encodeURIComponent(getLiveSessionId());
-    const res = await fetch(`${APP_CONFIG.API_ENDPOINT}?sid=${sid}&t=${Date.now()}`);
+    const devId = encodeURIComponent(getDeviceId());
+    const pinParam = sessionAdminPin ? `&pin=${encodeURIComponent(sessionAdminPin)}` : "";
+    const res = await fetch(`${APP_CONFIG.API_ENDPOINT}?sid=${sid}&devId=${devId}${pinParam}&t=${Date.now()}`);
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
@@ -83,14 +86,18 @@ async function pullFromCloud() {
 
     if (data && data.ok && data.state) {
       appState = data.state;
+      myCloudVote = data.myVote || null;
       liveOnlineCount = Number(data.onlineCount) || 1;
       lastServerError = "";
 
-      const devId = getDeviceId();
-      if (!appState.voters || !appState.voters[devId]) {
+      if (myCloudVote && myCloudVote.candidateId) {
+        localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, myCloudVote.candidateId);
+      } else {
         localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
       }
-      localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(appState));
+
+      const safeCacheState = { ...appState, voters: {} };
+      localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(safeCacheState));
       return true;
     }
   } catch (err) {
@@ -100,7 +107,8 @@ async function pullFromCloud() {
 }
 
 async function pushToCloud() {
-  localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(appState));
+  const safeCacheState = { ...appState, voters: {} };
+  localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(safeCacheState));
   if (!sessionAdminPin) return false;
 
   try {
@@ -141,9 +149,9 @@ async function submitVoteToBackend(name, unit, candidateId) {
 
     if (data && data.ok) {
       appState = data.state;
+      myCloudVote = data.myVote || { name, unit, candidateId, ts: Date.now() };
       if (data.onlineCount) liveOnlineCount = Number(data.onlineCount);
       localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, candidateId);
-      localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify(appState));
       if (appState.recentLogs && appState.recentLogs[0]) {
         lastSeenLogId = appState.recentLogs[0].id;
       }
@@ -162,22 +170,57 @@ async function submitVoteToBackend(name, unit, candidateId) {
   }
 }
 
+async function voidVoteOnServer(targetDevId) {
+  if (!sessionAdminPin || !targetDevId) return false;
+  try {
+    const res = await fetch(APP_CONFIG.API_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "void_vote",
+        pin: sessionAdminPin,
+        payload: { devId: targetDevId }
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data && data.ok && data.state) {
+      appState = data.state;
+      if (targetDevId === getDeviceId()) {
+        myCloudVote = null;
+        localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
+      }
+      return true;
+    }
+  } catch (err) {}
+  return false;
+}
+
 async function simulateVoteInBackend() {
   if (!sessionAdminPin || !appState.candidates || appState.candidates.length === 0) return null;
   const sampleVoters = [
-    { name: "Rina", unit: "CSO" },
-    { name: "Dimas", unit: "Kredit" },
-    { name: "Sari", unit: "Teller" },
-    { name: "Budi", unit: "Operasional" },
-    { name: "Nadia", unit: "Prioritas" },
-    { name: "Fajar", unit: "Back Office" }
+    { name: "Rina Wijaya", unit: "CSO" },
+    { name: "Dimas Pratama", unit: "Kredit" },
+    { name: "Sari Indah", unit: "Teller" },
+    { name: "Budi Santoso", unit: "Operasional" },
+    { name: "Nadia Putri", unit: "Prioritas" },
+    { name: "Fajar Nugroho", unit: "Back Office" }
   ];
   const pick = appState.candidates[Math.floor(Math.random() * appState.candidates.length)];
   const who = sampleVoters[Math.floor(Math.random() * sampleVoters.length)];
+  const now = Date.now();
+  const simDevId = "SIM_" + now + "_" + Math.random().toString(36).substring(2, 5).toUpperCase();
 
   pick.votes = (Number(pick.votes) || 0) + 1;
+  if (!appState.voters) appState.voters = {};
+  appState.voters[simDevId] = {
+    name: who.name,
+    unit: who.unit,
+    candidateId: pick.id,
+    ts: now
+  };
+
   const logMsg = `${maskTrailingClue(who.name)} (${maskTrailingClue(who.unit)}) telah memberikan suara rahasia! 🤫`;
-  const logEntry = { id: "LOG_" + Date.now(), text: logMsg };
+  const logEntry = { id: "LOG_" + now, text: logMsg };
   appState.recentLogs = [logEntry, ...(appState.recentLogs || [])].slice(0, 15);
   lastSeenLogId = logEntry.id;
 
