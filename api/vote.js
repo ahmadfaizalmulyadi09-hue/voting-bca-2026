@@ -84,11 +84,19 @@ async function parseRequestBody(req) {
   return {};
 }
 
-async function saveStateToNpoint(dbUrl, internalState, preferArrayVoters = false) {
+async function saveStateToNpoint(dbUrl, internalState, preferArrayVoters = false, apiKey = "") {
   const votersObj = votersToObject(internalState.voters);
   const votersArr = Object.entries(votersObj).map(([devId, info]) => ({ devId, ...info }));
   const combinedStatus = encodeCombinedStatus(internalState.status, internalState.voterMode);
   const plainStatus = internalState.status === "CLOSED" ? "CLOSED" : "OPEN";
+
+  const headers = {
+    "Content-Type": "application/json",
+    "Accept": "application/json"
+  };
+  if (apiKey) {
+    headers["Authorization"] = `Bearer ${apiKey}`;
+  }
 
   const candidatePayloads = [
     {
@@ -112,16 +120,26 @@ async function saveStateToNpoint(dbUrl, internalState, preferArrayVoters = false
     }
   ];
 
+  let lastStatus = 0;
   let lastDetail = "";
   for (const doc of candidatePayloads) {
     const resSave = await fetch(dbUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      headers,
       body: JSON.stringify(doc)
     });
     if (resSave.ok) return { ok: true };
+    lastStatus = resSave.status;
     const errText = await resSave.text().catch(() => "");
     lastDetail = `HTTP ${resSave.status}${errText ? ": " + errText.slice(0, 120) : ""}`;
+    if (resSave.status === 401 || resSave.status === 403 || resSave.status === 404) break;
+  }
+
+  if (lastStatus === 401 || lastStatus === 403) {
+    return {
+      ok: false,
+      detail: "npoint.io menolak simpan (HTTP 401): Bin di npoint.io dalam keadaan TERKUNCI (Locked). Buka npoint.io, matikan tombol Lock atau buat bin baru tanpa Lock, lalu update NPOINT_URL di Vercel."
+    };
   }
 
   return { ok: false, detail: `npoint.io menolak simpan (${lastDetail})` };
@@ -169,6 +187,7 @@ module.exports = async function handler(req, res) {
   res.setHeader("Expires", "0");
 
   const dbUrl = normalizeNpointUrl(process.env.NPOINT_URL);
+  const npointApiKey = cleanEnvString(process.env.NPOINT_API_KEY);
   const adminPin = cleanEnvString(process.env.ADMIN_PIN) || "2026";
   const clientIp = String(req.headers["x-forwarded-for"] || "unknown").split(",")[0].trim();
 
@@ -254,7 +273,7 @@ module.exports = async function handler(req, res) {
         const logMsg = `${maskTrailingClue(cleanName)} (${isVipMode ? "VIP" : maskTrailingClue(cleanUnit)}) telah memberikan suara rahasia! 🤫`;
         state.recentLogs = [{ id: "LOG_" + now, text: logMsg }, ...state.recentLogs].slice(0, 15);
 
-        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters, npointApiKey);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
 
         return res.status(200).json({
@@ -270,7 +289,7 @@ module.exports = async function handler(req, res) {
 
       if (action === "toggle_voting") {
         state.status = state.status === "CLOSED" ? "OPEN" : "CLOSED";
-        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters, npointApiKey);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -281,7 +300,7 @@ module.exports = async function handler(req, res) {
           return res.status(400).json({ ok: false, reason: "INVALID_MODE", error: "Mode sesi tidak valid." });
         }
         state.voterMode = nextMode;
-        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters, npointApiKey);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -292,7 +311,7 @@ module.exports = async function handler(req, res) {
         const url = String((payload && payload.url) || "").trim().slice(0, 300);
         if (!title || !url) return res.status(400).json({ ok: false, reason: "BAD_REQUEST", error: "Judul dan URL wajib diisi." });
         state.candidates.push({ id: "vid_" + now, title, team, url, votes: 0 });
-        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters, npointApiKey);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -300,7 +319,7 @@ module.exports = async function handler(req, res) {
       if (action === "delete_candidate") {
         const targetId = String((payload && payload.id) || "").trim();
         state.candidates = state.candidates.filter(c => c.id !== targetId);
-        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters, npointApiKey);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -314,7 +333,7 @@ module.exports = async function handler(req, res) {
         const targetCand = state.candidates.find(c => c.id === removed.candidateId);
         if (targetCand && Number(targetCand.votes) > 0) targetCand.votes = Number(targetCand.votes) - 1;
         delete state.voters[targetDevId];
-        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters, npointApiKey);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -323,7 +342,7 @@ module.exports = async function handler(req, res) {
         state.candidates.forEach(c => (c.votes = 0));
         state.voters = {};
         state.recentLogs = [];
-        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters, npointApiKey);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
@@ -362,7 +381,7 @@ module.exports = async function handler(req, res) {
         const logMsg = `${maskTrailingClue(who.name)} (${isVipMode ? "VIP" : maskTrailingClue(who.unit)}) telah memberikan suara rahasia! 🤫`;
         state.recentLogs = [{ id: "LOG_" + now, text: logMsg }, ...state.recentLogs].slice(0, 15);
 
-        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters);
+        const saveRes = await saveStateToNpoint(dbUrl, state, preferArrayVoters, npointApiKey);
         if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
         return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), logMsg, onlineCount: trackActiveSessions(null) });
       }
@@ -385,9 +404,14 @@ module.exports = async function handler(req, res) {
       const data = await dbRes.json().catch(() => null);
       if (!data || !Array.isArray(data.candidates)) {
         const initState = createInitialState();
-        const initSave = await saveStateToNpoint(dbUrl, initState, false);
-        if (!initSave.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: initSave.detail });
-        return res.status(200).json({ ok: true, state: sanitizeStateForClient(initState, isAdmin), myVote: null, onlineCount });
+        const initSave = await saveStateToNpoint(dbUrl, initState, false, npointApiKey);
+        return res.status(200).json({
+          ok: true,
+          state: sanitizeStateForClient(initState, isAdmin),
+          myVote: null,
+          onlineCount,
+          warning: initSave.ok ? "" : initSave.detail
+        });
       }
 
       const parsedMeta = parseStatusAndMode(data);
@@ -399,7 +423,7 @@ module.exports = async function handler(req, res) {
         recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : []
       };
       const myVote = devId && normalizedState.voters[devId] ? normalizedState.voters[devId] : null;
-      return res.status(200).json({ ok: true, state: sanitizeStateForClient(normalizedState, isAdmin), myVote, onlineCount });
+      return res.status(200).json({ ok: true, state: sanitizeStateForClient(normalizedState, isAdmin), myVote, onlineCount, warning: "" });
     }
 
     return res.status(405).json({ ok: false, error: "Method Not Allowed" });
