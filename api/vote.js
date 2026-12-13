@@ -33,9 +33,32 @@ function normalizeSupabaseUrl(raw) {
 }
 
 function getSupabaseConfig() {
-  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
-  const key = cleanEnvString(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY);
+  const url = normalizeSupabaseUrl(
+    process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
+  );
+  const key = cleanEnvString(
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
   return { url, key };
+}
+
+function buildSupabaseHeaders(key, extra = {}) {
+  const cleanKey = cleanEnvString(key);
+  const headers = {
+    "apikey": cleanKey,
+    "Accept": "application/json",
+    ...extra
+  };
+  // Kunci format baru Supabase (sb_secret_... / sb_publishable_...) bukan JWT.
+  // Header Authorization: Bearer hanya boleh dikirim jika kunci berawalan eyJ...
+  if (cleanKey.startsWith("eyJ")) {
+    headers["Authorization"] = `Bearer ${cleanKey}`;
+  }
+  return headers;
 }
 
 function parseStatusAndMode(rawData) {
@@ -93,11 +116,7 @@ async function loadStateFromSupabase(sb) {
   const endpoint = `${sb.url}/rest/v1/${TABLE_NAME}?id=eq.${ROW_ID}&select=state`;
   const res = await fetch(endpoint, {
     method: "GET",
-    headers: {
-      "apikey": sb.key,
-      "Authorization": `Bearer ${sb.key}`,
-      "Accept": "application/json"
-    },
+    headers: buildSupabaseHeaders(sb.key),
     cache: "no-store"
   });
 
@@ -107,7 +126,10 @@ async function loadStateFromSupabase(sb) {
       return { ok: false, error: "Tabel 'voting_state' belum dibuat di Supabase SQL Editor." };
     }
     if (res.status === 401 || res.status === 403) {
-      return { ok: false, error: "Supabase menolak akses (HTTP 401). Pastikan menggunakan SUPABASE_SERVICE_ROLE_KEY." };
+      return {
+        ok: false,
+        error: `Supabase menolak akses (HTTP ${res.status}: ${txt.slice(0, 100)}). Cek SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY di Vercel.`
+      };
     }
     return { ok: false, error: `Gagal baca Supabase (HTTP ${res.status}: ${txt.slice(0, 120)})` };
   }
@@ -130,13 +152,10 @@ async function saveStateToSupabase(sb, internalState) {
   const endpoint = `${sb.url}/rest/v1/${TABLE_NAME}?on_conflict=id`;
   const res = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "apikey": sb.key,
-      "Authorization": `Bearer ${sb.key}`,
+    headers: buildSupabaseHeaders(sb.key, {
       "Content-Type": "application/json",
-      "Accept": "application/json",
       "Prefer": "resolution=merge-duplicates,return=representation"
-    },
+    }),
     body: JSON.stringify({
       id: ROW_ID,
       state: doc,
@@ -147,7 +166,10 @@ async function saveStateToSupabase(sb, internalState) {
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
     if (res.status === 401 || res.status === 403 || txt.includes("42501")) {
-      return { ok: false, detail: "Supabase menolak simpan (RLS/401). Pastikan menggunakan SUPABASE_SERVICE_ROLE_KEY di Vercel." };
+      return {
+        ok: false,
+        detail: `Supabase menolak simpan (HTTP ${res.status}: ${txt.slice(0, 100)}). Pastikan key Supabase benar & RLS sudah diizinkan.`
+      };
     }
     return { ok: false, detail: `Supabase gagal simpan (HTTP ${res.status}: ${txt.slice(0, 120)})` };
   }
