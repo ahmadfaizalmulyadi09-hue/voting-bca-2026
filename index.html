@@ -50,22 +50,22 @@
       <div class="hero-banner">
         <div>
           <h2>🎬 Vote Video Kreatif Terbaik 2026!</h2>
-          <p>Tonton karya tim favoritmu di bawah ini, isi nama &amp; divisi, lalu klik <strong>Vote Video Ini</strong>. Setiap perangkat hanya memiliki <strong>1 hak suara sah</strong>.</p>
+          <p id="hero-mode-desc">Tonton karya tim favoritmu di bawah ini, isi identitas, lalu klik <strong>Vote Video Ini</strong>. Setiap perangkat hanya memiliki <strong>1 hak suara sah</strong>.</p>
         </div>
         <button type="button" class="btn-shimmer btn-gold" onclick="openQrModal()">📱 Tampilkan QR Code</button>
       </div>
 
-      <div class="voter-bar">
+      <div class="voter-bar" id="voter-bar-container">
         <div class="field-group">
           <label for="voter-name">Nama Lengkap Pemilih</label>
-          <input type="text" id="voter-name" class="retro-input" placeholder="Ketik nama lengkap kamu..." oninput="saveVoterProfile()" />
+          <input type="text" id="voter-name" class="retro-input" placeholder="Ketik nama lengkap..." oninput="saveVoterProfile()" />
         </div>
-        <div class="field-group">
+        <div class="field-group" id="voter-unit-group">
           <label for="voter-unit">Divisi / Unit Kerja</label>
           <input type="text" id="voter-unit" class="retro-input" placeholder="Contoh: CSO / Teller / Kredit" oninput="saveVoterProfile()" />
         </div>
         <div class="vote-status-badge locked" id="voter-status-badge">
-          ⚠️ Isi Nama &amp; Unit Kerja Dulu
+          ⚠️ Isi Nama Terlebih Dahulu
         </div>
       </div>
 
@@ -98,7 +98,7 @@
       <div class="leaderboard-list" id="leaderboard-list"></div>
     </section>
 
-    <!-- VIEW 3: PANEL ADMINISTRATOR (TERSEMBUNYI DARI PESERTA) -->
+    <!-- VIEW 3: PANEL ADMINISTRATOR -->
     <section id="view-admin" style="display: none;">
       <div class="admin-card admin-login-card" id="admin-login-box">
         <h3 class="centered-title">🔐 Akses Khusus Panitia</h3>
@@ -108,24 +108,61 @@
       </div>
 
       <div id="admin-dashboard" style="display: none;">
-        <div class="admin-card">
-          <h3>☁️ Status Keamanan Server &amp; Database</h3>
-          <p class="admin-help-text">
-            Koneksi database dan PIN terkunci aman di <strong>Vercel Environment Variables</strong> sehingga tidak dapat dilihat peserta.
-          </p>
-          <div class="flex-row-wrap">
-            <button type="button" class="btn-shimmer btn-gold" onclick="handleConnectFirebase()">🔄 Sinkronkan Ulang Server</button>
-            <button type="button" class="btn-shimmer btn-ghost" onclick="lockAdminSession()">🔒 Kunci Sesi Admin</button>
+        <!-- KONTROL HAK AKSES SESI VOTING (ATASAN VIP vs PARTISIPAN vs TUTUP) -->
+        <div class="admin-card access-control-card">
+          <div class="audit-header-row">
+            <div>
+              <h3>🎛️ Kontrol Hak Akses &amp; Sesi Voting (Real-Time)</h3>
+              <p class="admin-help-text audit-sub-note">
+                Pilih sesi yang sedang aktif. Tampilan kolom di HP pemilih dan validasi server akan otomatis berubah seketika.
+              </p>
+            </div>
+            <span class="access-live-badge" id="admin-active-mode-badge">MEMUAT STATUS...</span>
           </div>
-          <div id="firebase-conn-status" class="conn-status-text"></div>
+
+          <div class="mode-selector-grid">
+            <button type="button" class="mode-option-btn" id="btn-mode-vip" onclick="handleSetVotingAccess('OPEN', 'VIP_NO_UNIT')">
+              <span class="mode-icon">👔</span>
+              <strong>Sesi 1: Jajaran Atasan / VIP</strong>
+              <small>Voting DIBUKA • Tanpa kolom Unit Kerja (cukup Nama Lengkap)</small>
+            </button>
+
+            <button type="button" class="mode-option-btn" id="btn-mode-participant" onclick="handleSetVotingAccess('OPEN', 'PARTICIPANT_WITH_UNIT')">
+              <span class="mode-icon">👥</span>
+              <strong>Sesi 2: Partisipan / Karyawan</strong>
+              <small>Voting DIBUKA • Wajib isi Nama Lengkap &amp; Divisi / Unit Kerja</small>
+            </button>
+
+            <button type="button" class="mode-option-btn mode-close-btn" id="btn-mode-closed" onclick="handleSetVotingAccess('CLOSED', null)">
+              <span class="mode-icon">🔒</span>
+              <strong>Tutup Akses Voting</strong>
+              <small>Voting DITUTUP • Waktu habis, seluruh tombol vote dikunci</small>
+            </button>
+          </div>
         </div>
 
-        <div class="admin-card">
-          <h3>🎛️ Kontrol Status Voting &amp; Rekap Data</h3>
-          <div class="flex-row-wrap">
-            <button type="button" class="btn-shimmer btn-primary" id="btn-toggle-voting" onclick="handleToggleVoting()">Status Voting: BUKA (Klik untuk Tutup)</button>
-            <button type="button" class="btn-shimmer btn-ghost" onclick="exportCsv()">📥 Download Rekap CSV</button>
-            <button type="button" class="btn-shimmer btn-pink" onclick="handleResetVotes()">🗑️ Reset Semua Suara ke 0</button>
+        <div class="admin-two-col">
+          <div class="admin-card">
+            <h3>☁️ Status Keamanan Server</h3>
+            <p class="admin-help-text">
+              Database dan PIN terkunci aman di <strong>Vercel Environment Variables</strong>.
+            </p>
+            <div class="flex-row-wrap">
+              <button type="button" class="btn-shimmer btn-gold" onclick="handleConnectFirebase()">🔄 Sinkronkan Server</button>
+              <button type="button" class="btn-shimmer btn-ghost" onclick="lockAdminSession()">🔒 Kunci Sesi Admin</button>
+            </div>
+            <div id="firebase-conn-status" class="conn-status-text"></div>
+          </div>
+
+          <div class="admin-card">
+            <h3>📊 Rekap &amp; Pembersihan Data</h3>
+            <p class="admin-help-text">
+              Unduh laporan suara atau bersihkan seluruh data uji coba sebelum acara dimulai.
+            </p>
+            <div class="flex-row-wrap">
+              <button type="button" class="btn-shimmer btn-ghost" onclick="exportCsv()">📥 Rekap Peringkat (CSV)</button>
+              <button type="button" class="btn-shimmer btn-pink" onclick="handleResetVotes()">🗑️ Reset Semua Suara ke 0</button>
+            </div>
           </div>
         </div>
 
@@ -154,15 +191,17 @@
         <div class="admin-card" id="bca-audit-card">
           <div class="audit-header-row">
             <div>
-              <h3>🕵️ Audit Log Pemilih (Khusus Panitia — Tanpa Sensor) <span class="audit-new-tag">MENU BARU</span></h3>
+              <h3>🕵️ Audit Log Pemilih (Khusus Panitia — Tanpa Sensor) <span class="audit-new-tag">LIVE</span></h3>
               <p class="admin-help-text audit-sub-note">
-                Pantau rincian pemilih asli secara real-time (auto-refresh tiap 2,5 detik). Data ini tersembunyi dari peserta umum.
+                Pantau rincian pemilih asli secara real-time (auto-refresh tiap 2,5 detik). Tersembunyi dari peserta umum.
               </p>
             </div>
-            <span class="audit-total-pill" id="audit-voter-count">Total: 0 Pemilih</span>
+            <span class="audit-total-pill" id="audit-voter-count">Menampilkan 0 dari 0 Suara</span>
           </div>
-          
-        <div class="audit-toolbar">
+
+          <div id="audit-legacy-note" class="audit-legacy-banner" style="display: none;"></div>
+
+          <div class="audit-toolbar">
             <input
               type="text"
               id="audit-search-input"
@@ -191,7 +230,7 @@
               </thead>
               <tbody id="audit-table-body">
                 <tr>
-                  <td colspan="7" class="audit-empty-cell">Belum ada data suara masuk.</td>
+                  <td colspan="7" class="audit-empty-cell">Belum ada data suara masuk dari peserta.</td>
                 </tr>
               </tbody>
             </table>
