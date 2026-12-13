@@ -376,7 +376,6 @@ function updateSyncLabels(isConnected) {
   }
 }
 
-/* Toggle Hide/Show Bintang Secret per Kartu Video */
 function toggleCardSecret(candidateId) {
   if (revealedSecretCards.has(candidateId)) {
     revealedSecretCards.delete(candidateId);
@@ -397,7 +396,6 @@ function renderAll() {
   }
 }
 
-/* Membangun struktur DOM kartu video hanya jika daftar kandidat berubah (agar video tidak reload) */
 function renderVotingCardsStructure() {
   const grid = document.getElementById("video-grid");
   if (!grid) return;
@@ -446,7 +444,7 @@ function renderVotingCardsStructure() {
               <!-- BAR CHART PEROLEHAN SUARA DI BAWAH CARD -->
               <div class="card-barchart-box">
                 <div class="card-bar-meta">
-                  <span id="card-bar-label-${c.id}">Perolehan Suara (Secret)</span>
+                  <span id="card-bar-label-${c.id}">Perolehan Suara (Klik 👁️ untuk intip)</span>
                   <span class="card-bar-pct" id="card-bar-pct-${c.id}">***</span>
                 </div>
                 <div class="card-bar-track">
@@ -461,7 +459,6 @@ function renderVotingCardsStructure() {
     .join("");
 }
 
-/* Memperbarui mode VIP/Partisipan, status Buka/Tutup, tombol, dan BarChart tanpa me-reload video */
 function syncVotingCardsState() {
   const isClosed = appState.status === "CLOSED";
   const isVipMode = appState.voterMode !== "PARTICIPANT_WITH_UNIT";
@@ -777,47 +774,67 @@ function startWinnerReveal() {
   }, 950);
 }
 
-/* Render status tombol 3 Mode Kontrol Akses Admin */
+/* Render Saklar Buka/Tutup Voting + Pilihan Sesi VIP / Partisipan */
 function renderAdminAccessControls() {
   const badge = document.getElementById("admin-active-mode-badge");
+  const toggleBtn = document.getElementById("btn-toggle-voting-main");
   const btnVip = document.getElementById("btn-mode-vip");
   const btnPart = document.getElementById("btn-mode-participant");
-  const btnClosed = document.getElementById("btn-mode-closed");
-  if (!badge || !btnVip || !btnPart || !btnClosed) return;
+  if (!badge || !toggleBtn || !btnVip || !btnPart) return;
 
   const isClosed = appState.status === "CLOSED";
   const isVipMode = appState.voterMode !== "PARTICIPANT_WITH_UNIT";
 
-  btnVip.classList.toggle("active-mode", !isClosed && isVipMode);
-  btnPart.classList.toggle("active-mode", !isClosed && !isVipMode);
-  btnClosed.classList.toggle("active-mode", isClosed);
+  toggleBtn.classList.toggle("is-closed", isClosed);
+  toggleBtn.classList.toggle("is-open", !isClosed);
+  toggleBtn.innerText = isClosed
+    ? "🔴 VOTING SEDANG TUTUP — Klik untuk BUKA Voting"
+    : "🟢 VOTING SEDANG BUKA — Klik untuk TUTUP Voting";
 
-  if (isClosed) {
-    badge.className = "access-live-badge is-closed";
-    badge.innerText = "🔴 STATUS SAAT INI: VOTING DITUTUP";
-  } else if (isVipMode) {
-    badge.className = "access-live-badge";
-    badge.innerText = "🟢 AKTIF: SESI ATASAN / VIP (TANPA UNIT)";
+  btnVip.classList.toggle("active-mode", isVipMode);
+  btnPart.classList.toggle("active-mode", !isVipMode);
+
+  const statusText = isClosed ? "DITUTUP" : "DIBUKA";
+  const modeText = isVipMode ? "SESI VIP ATASAN (TANPA UNIT)" : "SESI PARTISIPAN (WAJIB UNIT)";
+  badge.className = isClosed ? "access-live-badge is-closed" : "access-live-badge";
+  badge.innerText = `${isClosed ? "🔴" : "🟢"} ${statusText} • ${modeText}`;
+}
+
+/* Klik sekali untuk Tutup Voting, klik lagi untuk Buka Voting */
+async function handleToggleVoting() {
+  if (!isAdminUnlocked) return;
+  const toggleBtn = document.getElementById("btn-toggle-voting-main");
+  if (toggleBtn) toggleBtn.disabled = true;
+
+  const res = await toggleVotingOnServer();
+  if (toggleBtn) toggleBtn.disabled = false;
+
+  if (res.ok) {
+    renderAll();
+    const isClosed = appState.status === "CLOSED";
+    spawnLiveToast(
+      isClosed
+        ? "🔒 Voting berhasil DITUTUP! Seluruh tombol vote peserta kini terkunci."
+        : "🟢 Voting berhasil DIBUKA kembali! Peserta dapat memberikan suara."
+    );
   } else {
-    badge.className = "access-live-badge";
-    badge.innerText = "🟢 AKTIF: SESI PARTISIPAN (WAJIB UNIT)";
+    alert(`Gagal mengubah status Buka/Tutup Voting (${res.reason || "Error"}). Pastikan api/vote.js sudah ter-deploy.`);
   }
 }
 
-async function handleSetVotingAccess(status, voterMode) {
+/* Berpindah antara Sesi VIP Atasan (tanpa Unit) dan Sesi Partisipan (dengan Unit) */
+async function handleSetVoterMode(voterMode) {
   if (!isAdminUnlocked) return;
-  const res = await setVotingConfigOnServer(status, voterMode);
+  const res = await setVoterModeOnServer(voterMode);
   if (res.ok) {
     renderAll();
-    const msg =
-      status === "CLOSED"
-        ? "🔒 Voting berhasil DITUTUP! Seluruh tombol vote peserta kini terkunci."
-        : voterMode === "VIP_NO_UNIT"
-        ? "👔 Sesi Jajaran Atasan / VIP DIBUKA (Tanpa kolom Unit Kerja)."
-        : "👥 Sesi Partisipan DIBUKA (Kolom Unit Kerja wajib diisi).";
-    spawnLiveToast(msg);
+    spawnLiveToast(
+      voterMode === "VIP_NO_UNIT"
+        ? "👔 Sesi aktif berpindah ke: Jajaran Atasan / VIP (Kolom Unit Kerja disembunyikan)."
+        : "👥 Sesi aktif berpindah ke: Partisipan / Karyawan (Kolom Unit Kerja ditampilkan)."
+    );
   } else {
-    alert("Gagal mengubah mode voting di server. Periksa koneksi server.");
+    alert(`Gagal mengubah sesi pemilih (${res.reason || "Error"}). Pastikan api/vote.js sudah ter-deploy.`);
   }
 }
 
