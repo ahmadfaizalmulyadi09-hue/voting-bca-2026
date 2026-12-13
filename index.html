@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>BCA Serang Year-End Celebration 2026 — Live Video Voting (80s Retro Edition)</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=4" />
 </head>
 <body>
   <div class="retro-bg"></div>
@@ -108,35 +108,38 @@
       </div>
 
       <div id="admin-dashboard" style="display: none;">
-        <!-- KONTROL HAK AKSES SESI VOTING (ATASAN VIP vs PARTISIPAN vs TUTUP) -->
+        <!-- KONTROL UTAMA: SAKLAR BUKA/TUTUP VOTING + PILIH SESI VIP / PARTISIPAN -->
         <div class="admin-card access-control-card">
           <div class="audit-header-row">
             <div>
-              <h3>🎛️ Kontrol Hak Akses &amp; Sesi Voting (Real-Time)</h3>
+              <h3>🎛️ Kontrol Buka / Tutup Voting &amp; Sesi Pemilih</h3>
               <p class="admin-help-text audit-sub-note">
-                Pilih sesi yang sedang aktif. Tampilan kolom di HP pemilih dan validasi server akan otomatis berubah seketika.
+                Atur saklar Buka/Tutup voting dan pilih sesi pemilih (VIP Atasan tanpa Unit Kerja atau Partisipan dengan Unit Kerja).
               </p>
             </div>
             <span class="access-live-badge" id="admin-active-mode-badge">MEMUAT STATUS...</span>
           </div>
 
-          <div class="mode-selector-grid">
-            <button type="button" class="mode-option-btn" id="btn-mode-vip" onclick="handleSetVotingAccess('OPEN', 'VIP_NO_UNIT')">
+          <!-- 1. TOMBOL TOGGLE BUKA / TUTUP VOTING -->
+          <div class="toggle-voting-bar">
+            <button type="button" class="toggle-voting-btn is-open" id="btn-toggle-voting-main" onclick="handleToggleVoting()">
+              🟢 VOTING SEDANG BUKA — Klik untuk TUTUP Voting
+            </button>
+          </div>
+
+          <!-- 2. PILIH SESI PEMILIH YANG SEDANG AKTIF -->
+          <div class="session-label-caption">PILIH SESI PEMILIH YANG SEDANG AKTIF:</div>
+          <div class="mode-selector-grid two-modes">
+            <button type="button" class="mode-option-btn" id="btn-mode-vip" onclick="handleSetVoterMode('VIP_NO_UNIT')">
               <span class="mode-icon">👔</span>
               <strong>Sesi 1: Jajaran Atasan / VIP</strong>
-              <small>Voting DIBUKA • Tanpa kolom Unit Kerja (cukup Nama Lengkap)</small>
+              <small>Tanpa kolom Divisi / Unit Kerja (cukup isi Nama Lengkap saja)</small>
             </button>
 
-            <button type="button" class="mode-option-btn" id="btn-mode-participant" onclick="handleSetVotingAccess('OPEN', 'PARTICIPANT_WITH_UNIT')">
+            <button type="button" class="mode-option-btn" id="btn-mode-participant" onclick="handleSetVoterMode('PARTICIPANT_WITH_UNIT')">
               <span class="mode-icon">👥</span>
               <strong>Sesi 2: Partisipan / Karyawan</strong>
-              <small>Voting DIBUKA • Wajib isi Nama Lengkap &amp; Divisi / Unit Kerja</small>
-            </button>
-
-            <button type="button" class="mode-option-btn mode-close-btn" id="btn-mode-closed" onclick="handleSetVotingAccess('CLOSED', null)">
-              <span class="mode-icon">🔒</span>
-              <strong>Tutup Akses Voting</strong>
-              <small>Voting DITUTUP • Waktu habis, seluruh tombol vote dikunci</small>
+              <small>Menampilkan kolom Divisi / Unit Kerja (wajib diisi lengkap)</small>
             </button>
           </div>
         </div>
@@ -157,7 +160,7 @@
           <div class="admin-card">
             <h3>📊 Rekap &amp; Pembersihan Data</h3>
             <p class="admin-help-text">
-              Unduh laporan suara atau bersihkan seluruh data uji coba sebelum acara dimulai.
+              Unduh laporan peringkat atau bersihkan seluruh data uji coba sebelum acara dimulai.
             </p>
             <div class="flex-row-wrap">
               <button type="button" class="btn-shimmer btn-ghost" onclick="exportCsv()">📥 Rekap Peringkat (CSV)</button>
@@ -193,7 +196,7 @@
             <div>
               <h3>🕵️ Audit Log Pemilih (Khusus Panitia — Tanpa Sensor) <span class="audit-new-tag">LIVE</span></h3>
               <p class="admin-help-text audit-sub-note">
-                Pantau rincian pemilih asli secara real-time (auto-refresh tiap 2,5 detik). Tersembunyi dari peserta umum.
+                Pantau traffic pemilih asli secara real-time (auto-refresh tiap 2,5 detik). Tersembunyi dari peserta umum.
               </p>
             </div>
             <span class="audit-total-pill" id="audit-voter-count">Menampilkan 0 dari 0 Suara</span>
@@ -211,8 +214,9 @@
             <select id="audit-filter-candidate" class="retro-input">
               <option value="ALL">Semua Video Kandidat</option>
             </select>
+            <button type="button" class="btn-shimmer btn-gold" id="audit-btn-sim" onclick="handleSimulateVote()">⚡ Tes Simulasi</button>
             <button type="button" class="btn-shimmer btn-ghost" id="audit-btn-refresh">🔄 Refresh</button>
-            <button type="button" class="btn-shimmer btn-cyan" id="audit-btn-export">📥 Export Log Pemilih (CSV)</button>
+            <button type="button" class="btn-shimmer btn-cyan" id="audit-btn-export">📥 Export CSV</button>
           </div>
 
           <div class="audit-table-wrap">
@@ -268,8 +272,8 @@
     </div>
   </div>
 
-  <script src="backend.js"></script>
-  <script src="app.js"></script>
-  <script src="audit.js"></script>
+  <script src="backend.js?v=4"></script>
+  <script src="app.js?v=4"></script>
+  <script src="audit.js?v=4"></script>
 </body>
 </html>
