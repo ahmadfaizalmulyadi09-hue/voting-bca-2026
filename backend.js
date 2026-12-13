@@ -65,7 +65,11 @@ async function verifyPinOnServer(pin) {
     if (res.status === 404) {
       return { ok: false, reason: "API_NOT_FOUND" };
     }
-    return { ok: false, reason: data.reason || (res.status === 401 ? "INVALID_PIN" : "SERVER_ERROR"), detail: data.error || "" };
+    return {
+      ok: false,
+      reason: data.reason || (res.status === 401 ? "INVALID_PIN" : "SERVER_ERROR"),
+      detail: data.error || ""
+    };
   } catch (err) {
     return { ok: false, reason: "NETWORK_ERROR" };
   }
