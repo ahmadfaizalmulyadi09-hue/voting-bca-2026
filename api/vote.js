@@ -1,18 +1,6 @@
 const DEFAULT_CANDIDATES = [
-  {
-    id: "vid_1",
-    title: "1. Neon Nights KCU Serang (80s Remix)",
-    team: "Tim Layanan & CSO",
-    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-    votes: 0
-  },
-  {
-    id: "vid_2",
-    title: "2. Mesin Waktu 1986: Teller Bergoyang",
-    team: "Tim Operasional & Teller",
-    url: "https://www.youtube.com/watch?v=3JZ_D3ELwOQ",
-    votes: 0
-  }
+  { id: "vid_1", title: "1. Neon Nights KCU Serang (80s Remix)", team: "Tim Layanan & CSO", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", votes: 0 },
+  { id: "vid_2", title: "2. Mesin Waktu 1986: Teller Bergoyang", team: "Tim Operasional & Teller", url: "https://www.youtube.com/watch?v=3JZ_D3ELwOQ", votes: 0 }
 ];
 
 const failedPinAttempts = new Map();
@@ -21,11 +9,89 @@ const memorySessions = new Map();
 function normalizeNpointUrl(raw) {
   let url = String(raw || "").trim().replace(/\/+$/, "");
   if (!url) return "";
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
   const docsMatch = url.match(/npoint\.io\/docs\/([a-zA-Z0-9_-]+)/);
-  if (docsMatch && docsMatch[1]) {
-    return `https://api.npoint.io/${docsMatch[1]}`;
-  }
+  if (docsMatch && docsMatch[1]) return `https://api.npoint.io/${docsMatch[1]}`;
+  const webMatch = url.match(/^https?:\/\/(?:www\.)?npoint\.io\/([a-zA-Z0-9_-]+)$/);
+  if (webMatch && webMatch[1]) return `https://api.npoint.io/${webMatch[1]}`;
   return url;
+}
+
+function parseStatusAndMode(rawData) {
+  const rawStatus = String((rawData && rawData.status) || "OPEN:VIP").toUpperCase();
+  const isClosed = rawStatus.startsWith("CLOSED");
+  let voterMode = "VIP_NO_UNIT";
+  if (rawStatus.includes("PARTICIPANT") || (rawData && rawData.voterMode === "PARTICIPANT_WITH_UNIT")) {
+    voterMode = "PARTICIPANT_WITH_UNIT";
+  }
+  return { status: isClosed ? "CLOSED" : "OPEN", voterMode };
+}
+
+function encodeCombinedStatus(status, voterMode) {
+  const s = status === "CLOSED" ? "CLOSED" : "OPEN";
+  const m = voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT" : "VIP";
+  return `${s}:${m}`;
+}
+
+function votersToObject(raw) {
+  if (!raw) return {};
+  if (Array.isArray(raw)) {
+    const obj = {};
+    raw.forEach((item, i) => {
+      if (item && typeof item === "object") {
+        const key = item.devId || `LEGACY_${i}`;
+        obj[key] = item;
+      }
+    });
+    return obj;
+  }
+  return typeof raw === "object" ? { ...raw } : {};
+}
+
+async function parseRequestBody(req) {
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) return req.body;
+  if (typeof req.body === "string" && req.body.trim()) return JSON.parse(req.body);
+  if (Buffer.isBuffer(req.body) && req.body.length > 0) return JSON.parse(req.body.toString("utf8"));
+  const chunks = [];
+  for await (const chunk of req) chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  return raw ? JSON.parse(raw) : {};
+}
+
+async function saveStateToNpoint(dbUrl, internalState) {
+  const votersObj = votersToObject(internalState.voters);
+  const npointDoc = {
+    status: encodeCombinedStatus(internalState.status, internalState.voterMode),
+    candidates: Array.isArray(internalState.candidates) ? internalState.candidates : [],
+    voters: votersObj,
+    recentLogs: Array.isArray(internalState.recentLogs) ? internalState.recentLogs : []
+  };
+
+  let resSave = await fetch(dbUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Accept": "application/json" },
+    body: JSON.stringify(npointDoc)
+  });
+
+  if (!resSave.ok) {
+    /* Fallback jika schema npoint.io mengunci voters sebagai Array */
+    const votersArr = Object.entries(votersObj).map(([devId, info]) => ({ devId, ...info }));
+    resSave = await fetch(dbUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ ...npointDoc, voters: votersArr })
+    });
+  }
+
+  if (!resSave.ok) {
+    const errText = await resSave.text().catch(() => "");
+    return {
+      ok: false,
+      detail: `npoint.io menolak simpan (HTTP ${resSave.status}${errText ? ": " + errText.slice(0, 120) : ""})`
+    };
+  }
+
+  return { ok: true };
 }
 
 function maskTrailingClue(str) {
@@ -48,19 +114,10 @@ function createInitialState() {
 
 function trackActiveSessions(currentSid) {
   const now = Date.now();
-  const TTL_MS = 20000;
-
   for (const [sid, ts] of memorySessions.entries()) {
-    if (now - ts > TTL_MS) {
-      memorySessions.delete(sid);
-    }
+    if (now - ts > 25000) memorySessions.delete(sid);
   }
-
-  if (currentSid) {
-    const cleanSid = String(currentSid).slice(0, 64);
-    memorySessions.set(cleanSid, now);
-  }
-
+  if (currentSid) memorySessions.set(String(currentSid).slice(0, 64), now);
   return Math.max(1, memorySessions.size);
 }
 
@@ -69,7 +126,7 @@ function sanitizeStateForClient(state, isAdmin) {
     status: state.status === "CLOSED" ? "CLOSED" : "OPEN",
     voterMode: state.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
     candidates: Array.isArray(state.candidates) ? state.candidates : [],
-    voters: isAdmin ? (state.voters || {}) : {},
+    voters: isAdmin ? votersToObject(state.voters) : {},
     recentLogs: Array.isArray(state.recentLogs) ? state.recentLogs : []
   };
 }
@@ -85,22 +142,26 @@ module.exports = async function handler(req, res) {
 
   try {
     if (req.method === "POST") {
-      const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
-      const { action, pin, payload } = body;
+      let body = {};
+      try {
+        body = await parseRequestBody(req);
+      } catch (e) {
+        return res.status(400).json({ ok: false, reason: "INVALID_JSON", error: "Format JSON tidak valid" });
+      }
+
+      const { action, pin, payload } = body || {};
       const isAdminPinValid = String(pin || "").trim() === adminPin;
 
       if (action === "verify_pin") {
         const record = failedPinAttempts.get(clientIp) || { count: 0, lockUntil: 0 };
-        if (Date.now() < record.lockUntil) {
-          return res.status(429).json({ ok: false, reason: "LOCKED_TEMP" });
-        }
+        if (Date.now() < record.lockUntil) return res.status(429).json({ ok: false, reason: "LOCKED_TEMP" });
         if (isAdminPinValid) {
           failedPinAttempts.delete(clientIp);
           return res.status(200).json({ ok: true });
         }
         record.count += 1;
         if (record.count >= 5) {
-          record.lockUntil = Date.now() + 60 * 1000;
+          record.lockUntil = Date.now() + 60000;
           record.count = 0;
         }
         failedPinAttempts.set(clientIp, record);
@@ -108,58 +169,48 @@ module.exports = async function handler(req, res) {
       }
 
       if (!dbUrl) {
-        return res.status(500).json({ ok: false, reason: "MISSING_NPOINT_URL", error: "NPOINT_URL belum diatur di Vercel" });
+        return res.status(500).json({ ok: false, reason: "MISSING_NPOINT_URL", error: "NPOINT_URL belum diatur di Vercel." });
       }
 
       const dbRes = await fetch(`${dbUrl}?t=${Date.now()}`, { cache: "no-store" });
       if (!dbRes.ok) {
-        return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: `npoint.io merespons HTTP ${dbRes.status}` });
+        return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: `Gagal baca npoint.io (HTTP ${dbRes.status})` });
       }
 
-      const rawData = await dbRes.json();
+      const rawData = await dbRes.json().catch(() => null);
       const now = Date.now();
+      const parsedMeta = parseStatusAndMode(rawData);
       const state = rawData && Array.isArray(rawData.candidates)
         ? {
-            status: rawData.status === "CLOSED" ? "CLOSED" : "OPEN",
-            voterMode: rawData.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
+            status: parsedMeta.status,
+            voterMode: parsedMeta.voterMode,
             candidates: rawData.candidates,
-            voters: rawData.voters && typeof rawData.voters === "object" ? rawData.voters : {},
+            voters: votersToObject(rawData.voters),
             recentLogs: Array.isArray(rawData.recentLogs) ? rawData.recentLogs : []
           }
         : createInitialState();
 
       if (action === "vote") {
         const { devId, name, unit, candidateId } = payload || {};
+        const cleanDevId = String(devId || "").trim().slice(0, 80);
         const cleanName = String(name || "").trim().slice(0, 60);
         const isVipMode = state.voterMode !== "PARTICIPANT_WITH_UNIT";
-        const cleanUnit = isVipMode
-          ? "Jajaran Atasan / VIP"
-          : String(unit || "").trim().slice(0, 40);
+        const cleanUnit = isVipMode ? "Jajaran Atasan / VIP" : String(unit || "").trim().slice(0, 40);
 
-        if (state.status === "CLOSED") {
-          return res.status(403).json({ ok: false, reason: "CLOSED" });
-        }
-        if (!devId || !candidateId) {
-          return res.status(400).json({ ok: false, reason: "BAD_REQUEST" });
-        }
+        if (state.status === "CLOSED") return res.status(403).json({ ok: false, reason: "CLOSED", error: "Voting sedang ditutup panitia." });
+        if (!cleanDevId || !candidateId) return res.status(400).json({ ok: false, reason: "BAD_REQUEST", error: "ID perangkat/kandidat kosong." });
         if (!cleanName || (!isVipMode && (!cleanUnit || cleanUnit === "-"))) {
-          return res.status(400).json({ ok: false, reason: "MISSING_IDENTITY" });
+          return res.status(400).json({ ok: false, reason: "MISSING_IDENTITY", error: "Identitas pemilih belum lengkap." });
         }
-        if (state.voters[devId]) {
-          return res.status(409).json({
-            ok: false,
-            reason: "ALREADY_VOTED",
-            votedId: state.voters[devId].candidateId
-          });
+        if (state.voters[cleanDevId]) {
+          return res.status(409).json({ ok: false, reason: "ALREADY_VOTED", votedId: state.voters[cleanDevId].candidateId });
         }
 
         const target = state.candidates.find(c => c.id === candidateId);
-        if (!target) {
-          return res.status(404).json({ ok: false, reason: "NOT_FOUND" });
-        }
+        if (!target) return res.status(404).json({ ok: false, reason: "NOT_FOUND", error: "Video tidak ditemukan." });
 
         target.votes = (Number(target.votes) || 0) + 1;
-        state.voters[devId] = {
+        state.voters[cleanDevId] = {
           name: cleanName,
           unit: cleanUnit,
           role: isVipMode ? "VIP" : "PARTICIPANT",
@@ -167,163 +218,89 @@ module.exports = async function handler(req, res) {
           ts: now
         };
 
-        const maskedName = maskTrailingClue(cleanName);
-        const maskedUnit = isVipMode ? "VIP" : maskTrailingClue(cleanUnit);
-        const logMsg = `${maskedName} (${maskedUnit}) telah memberikan suara rahasia! 🤫`;
-        const logEntry = { id: "LOG_" + now, text: logMsg };
-        state.recentLogs = [logEntry, ...state.recentLogs].slice(0, 15);
+        const logMsg = `${maskTrailingClue(cleanName)} (${isVipMode ? "VIP" : maskTrailingClue(cleanUnit)}) telah memberikan suara rahasia! 🤫`;
+        state.recentLogs = [{ id: "LOG_" + now, text: logMsg }, ...state.recentLogs].slice(0, 15);
 
-        const saveRes = await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        });
-        if (!saveRes.ok) {
-          return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED" });
-        }
+        const saveRes = await saveStateToNpoint(dbUrl, state);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
 
         return res.status(200).json({
           ok: true,
           state: sanitizeStateForClient(state, isAdminPinValid),
-          myVote: state.voters[devId],
+          myVote: state.voters[cleanDevId],
           logMsg,
           onlineCount: trackActiveSessions(null)
         });
       }
 
-      /* Semua aksi admin wajib PIN valid */
-      if (!isAdminPinValid) {
-        return res.status(401).json({ ok: false, reason: "INVALID_PIN" });
-      }
+      if (!isAdminPinValid) return res.status(401).json({ ok: false, reason: "INVALID_PIN", error: "PIN Admin tidak valid." });
 
       if (action === "toggle_voting") {
         state.status = state.status === "CLOSED" ? "OPEN" : "CLOSED";
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        });
-        return res.status(200).json({
-          ok: true,
-          state: sanitizeStateForClient(state, true),
-          onlineCount: trackActiveSessions(null)
-        });
+        const saveRes = await saveStateToNpoint(dbUrl, state);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
 
       if (action === "set_voter_mode") {
         const nextMode = payload && payload.voterMode;
         if (nextMode !== "VIP_NO_UNIT" && nextMode !== "PARTICIPANT_WITH_UNIT") {
-          return res.status(400).json({ ok: false, reason: "INVALID_MODE" });
+          return res.status(400).json({ ok: false, reason: "INVALID_MODE", error: "Mode sesi tidak valid." });
         }
         state.voterMode = nextMode;
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        });
-        return res.status(200).json({
-          ok: true,
-          state: sanitizeStateForClient(state, true),
-          onlineCount: trackActiveSessions(null)
-        });
+        const saveRes = await saveStateToNpoint(dbUrl, state);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
 
       if (action === "add_candidate") {
         const title = String((payload && payload.title) || "").trim().slice(0, 90);
         const team = String((payload && payload.team) || "Tim BCA Serang").trim().slice(0, 60);
         const url = String((payload && payload.url) || "").trim().slice(0, 300);
-        if (!title || !url) {
-          return res.status(400).json({ ok: false, reason: "BAD_REQUEST" });
-        }
-
-        state.candidates.push({
-          id: "vid_" + now,
-          title,
-          team,
-          url,
-          votes: 0
-        });
-
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        });
-
-        return res.status(200).json({
-          ok: true,
-          state: sanitizeStateForClient(state, true),
-          onlineCount: trackActiveSessions(null)
-        });
+        if (!title || !url) return res.status(400).json({ ok: false, reason: "BAD_REQUEST", error: "Judul dan URL wajib diisi." });
+        state.candidates.push({ id: "vid_" + now, title, team, url, votes: 0 });
+        const saveRes = await saveStateToNpoint(dbUrl, state);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
 
       if (action === "delete_candidate") {
         const targetId = String((payload && payload.id) || "").trim();
         state.candidates = state.candidates.filter(c => c.id !== targetId);
-
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        });
-
-        return res.status(200).json({
-          ok: true,
-          state: sanitizeStateForClient(state, true),
-          onlineCount: trackActiveSessions(null)
-        });
+        const saveRes = await saveStateToNpoint(dbUrl, state);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
 
       if (action === "void_vote") {
         const targetDevId = String((payload && payload.devId) || "").trim();
         if (!targetDevId || !state.voters[targetDevId]) {
-          return res.status(404).json({ ok: false, reason: "VOTER_NOT_FOUND" });
+          return res.status(404).json({ ok: false, reason: "VOTER_NOT_FOUND", error: "Data pemilih tidak ditemukan." });
         }
-
-        const removedVoter = state.voters[targetDevId];
-        const targetCand = state.candidates.find(c => c.id === removedVoter.candidateId);
-        if (targetCand && Number(targetCand.votes) > 0) {
-          targetCand.votes = Number(targetCand.votes) - 1;
-        }
+        const removed = state.voters[targetDevId];
+        const targetCand = state.candidates.find(c => c.id === removed.candidateId);
+        if (targetCand && Number(targetCand.votes) > 0) targetCand.votes = Number(targetCand.votes) - 1;
         delete state.voters[targetDevId];
-
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        });
-
-        return res.status(200).json({
-          ok: true,
-          state: sanitizeStateForClient(state, true),
-          onlineCount: trackActiveSessions(null)
-        });
+        const saveRes = await saveStateToNpoint(dbUrl, state);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
 
       if (action === "reset_votes") {
         state.candidates.forEach(c => (c.votes = 0));
         state.voters = {};
         state.recentLogs = [];
-
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        });
-
-        return res.status(200).json({
-          ok: true,
-          state: sanitizeStateForClient(state, true),
-          onlineCount: trackActiveSessions(null)
-        });
+        const saveRes = await saveStateToNpoint(dbUrl, state);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), onlineCount: trackActiveSessions(null) });
       }
 
       if (action === "simulate_vote") {
         if (!state.candidates || state.candidates.length === 0) {
-          return res.status(400).json({ ok: false, reason: "NO_CANDIDATES" });
+          return res.status(400).json({ ok: false, reason: "NO_CANDIDATES", error: "Belum ada kandidat video." });
         }
         const isVipMode = state.voterMode !== "PARTICIPANT_WITH_UNIT";
-        const samplePool = isVipMode
+        const pool = isVipMode
           ? [
               { name: "Bapak Hendra Kusuma", unit: "Jajaran Atasan / VIP" },
               { name: "Ibu Ratna Dewi", unit: "Jajaran Atasan / VIP" },
@@ -336,10 +313,9 @@ module.exports = async function handler(req, res) {
               { name: "Budi Santoso", unit: "Operasional" },
               { name: "Nadia Putri", unit: "Prioritas" }
             ];
-
         const pick = state.candidates[Math.floor(Math.random() * state.candidates.length)];
-        const who = samplePool[Math.floor(Math.random() * samplePool.length)];
-        const simDevId = "SIM_" + now + "_" + Math.random().toString(36).substring(2, 5).toUpperCase();
+        const who = pool[Math.floor(Math.random() * pool.length)];
+        const simDevId = "SIM_" + now + "_" + Math.random().toString(36).substring(2, 6).toUpperCase();
 
         pick.votes = (Number(pick.votes) || 0) + 1;
         state.voters[simDevId] = {
@@ -351,31 +327,18 @@ module.exports = async function handler(req, res) {
         };
 
         const logMsg = `${maskTrailingClue(who.name)} (${isVipMode ? "VIP" : maskTrailingClue(who.unit)}) telah memberikan suara rahasia! 🤫`;
-        const logEntry = { id: "LOG_" + now, text: logMsg };
-        state.recentLogs = [logEntry, ...state.recentLogs].slice(0, 15);
+        state.recentLogs = [{ id: "LOG_" + now, text: logMsg }, ...state.recentLogs].slice(0, 15);
 
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        });
-
-        return res.status(200).json({
-          ok: true,
-          state: sanitizeStateForClient(state, true),
-          logMsg,
-          onlineCount: trackActiveSessions(null)
-        });
+        const saveRes = await saveStateToNpoint(dbUrl, state);
+        if (!saveRes.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: saveRes.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(state, true), logMsg, onlineCount: trackActiveSessions(null) });
       }
 
-      return res.status(400).json({ ok: false, reason: "UNKNOWN_ACTION" });
+      return res.status(400).json({ ok: false, reason: "UNKNOWN_ACTION", error: "Aksi tidak dikenali." });
     }
 
-    /* GET: 100% READ-ONLY dari npoint.io (TIDAK PERNAH menimpa database) */
     if (req.method === "GET") {
-      if (!dbUrl) {
-        return res.status(500).json({ ok: false, reason: "MISSING_NPOINT_URL", error: "NPOINT_URL belum diatur di Vercel" });
-      }
+      if (!dbUrl) return res.status(500).json({ ok: false, reason: "MISSING_NPOINT_URL", error: "NPOINT_URL belum diatur di Vercel" });
 
       const sid = (req.query && req.query.sid) || "";
       const devId = (req.query && req.query.devId) || "";
@@ -384,35 +347,26 @@ module.exports = async function handler(req, res) {
       const onlineCount = trackActiveSessions(sid);
 
       const dbRes = await fetch(`${dbUrl}?t=${Date.now()}`, { cache: "no-store" });
-      if (!dbRes.ok) {
-        return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: `npoint.io merespons HTTP ${dbRes.status}` });
-      }
+      if (!dbRes.ok) return res.status(502).json({ ok: false, reason: "DB_UNREACHABLE", error: `npoint.io HTTP ${dbRes.status}` });
 
-      const data = await dbRes.json();
+      const data = await dbRes.json().catch(() => null);
       if (!data || !Array.isArray(data.candidates)) {
         const initState = createInitialState();
-        await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(initState)
-        });
-        return res.status(200).json({
-          ok: true,
-          state: sanitizeStateForClient(initState, isAdmin),
-          myVote: null,
-          onlineCount
-        });
+        const initSave = await saveStateToNpoint(dbUrl, initState);
+        if (!initSave.ok) return res.status(502).json({ ok: false, reason: "DB_SAVE_FAILED", error: initSave.detail });
+        return res.status(200).json({ ok: true, state: sanitizeStateForClient(initState, isAdmin), myVote: null, onlineCount });
       }
 
-      const votersObj = data.voters && typeof data.voters === "object" ? data.voters : {};
-      const myVote = devId && votersObj[devId] ? votersObj[devId] : null;
-
-      return res.status(200).json({
-        ok: true,
-        state: sanitizeStateForClient(data, isAdmin),
-        myVote,
-        onlineCount
-      });
+      const parsedMeta = parseStatusAndMode(data);
+      const normalizedState = {
+        status: parsedMeta.status,
+        voterMode: parsedMeta.voterMode,
+        candidates: data.candidates,
+        voters: votersToObject(data.voters),
+        recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : []
+      };
+      const myVote = devId && normalizedState.voters[devId] ? normalizedState.voters[devId] : null;
+      return res.status(200).json({ ok: true, state: sanitizeStateForClient(normalizedState, isAdmin), myVote, onlineCount });
     }
 
     return res.status(405).json({ ok: false, error: "Method Not Allowed" });
