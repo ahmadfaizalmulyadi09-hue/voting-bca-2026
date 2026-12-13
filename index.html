@@ -4,32 +4,61 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>BCA Serang Year-End Celebration 2026 — Live Video Voting (80s Retro Edition)</title>
-  <link rel="stylesheet" href="style.css?v=8" />
+  <link rel="stylesheet" href="style.css?v=10" />
 </head>
 <body>
   <div class="retro-bg"></div>
   <div class="retro-grid"></div>
   <canvas id="confetti-canvas"></canvas>
 
+  <div class="top-marquee-bar" aria-label="Event Ticker">
+    <div class="top-marquee-track">
+      <div class="top-marquee-group">
+        <span class="marquee-badge">GRUP BCA</span>
+        <span class="marquee-sep">✦</span>
+        <strong class="marquee-branch">KCU SERANG</strong>
+        <span class="marquee-sep">✦</span>
+        <span>Year-End Celebration 2026</span>
+        <span class="marquee-sep">✦</span>
+        <span class="marquee-tagline">Retro Vibes, Future Strides ~ Video Contest</span>
+        <span class="marquee-sep">✦</span>
+      </div>
+      <div class="top-marquee-group" aria-hidden="true">
+        <span class="marquee-badge">GRUP BCA</span>
+        <span class="marquee-sep">✦</span>
+        <strong class="marquee-branch">KCU SERANG</strong>
+        <span class="marquee-sep">✦</span>
+        <span>Year-End Celebration 2026</span>
+        <span class="marquee-sep">✦</span>
+        <span class="marquee-tagline">Retro Vibes, Future Strides ~ Video Contest</span>
+        <span class="marquee-sep">✦</span>
+      </div>
+      <div class="top-marquee-group" aria-hidden="true">
+        <span class="marquee-badge">GRUP BCA</span>
+        <span class="marquee-sep">✦</span>
+        <strong class="marquee-branch">KCU SERANG</strong>
+        <span class="marquee-sep">✦</span>
+        <span>Year-End Celebration 2026</span>
+        <span class="marquee-sep">✦</span>
+        <span class="marquee-tagline">Retro Vibes, Future Strides ~ Video Contest</span>
+        <span class="marquee-sep">✦</span>
+      </div>
+    </div>
+  </div>
+
   <div class="app-wrapper">
-    <header class="topbar">
-      <div class="brand-group">
-        <div class="bca-logo-badge" id="secret-logo-trigger" title="BCA KCU Serang">
-          <svg height="28" viewBox="0 0 256 76" xmlns="http://www.w3.org/2000/svg">
-            <path d="M38 6 C56 6, 69 9, 71 24 C73 37, 73 41, 71 53 C69 66, 56 69, 38 69 C20 69, 7 66, 5 53 C3 41, 3 37, 5 24 C7 9, 20 6, 38 6 Z" fill="none" stroke="#005BAA" stroke-width="3.5"/>
-            <path d="M38 13 C43.5 13, 47.5 17.2, 47.5 22.5 C47.5 28.2, 41 35, 39.2 44.5 L36.8 44.5 C35 35, 28.5 28.2, 28.5 22.5 C28.5 17.2, 32.5 13, 38 13 Z" fill="#005BAA"/>
-            <path d="M21.5 23.5 C26.8 23.5, 32 29.2, 34.8 44.5 L32.2 44.5 C28.2 38, 19.5 36, 16.8 30.8 C14.8 27.2, 17.2 23.5, 21.5 23.5 Z" fill="#005BAA"/>
-            <path d="M54.5 23.5 C49.2 23.5, 44 29.2, 41.2 44.5 L43.8 44.5 C47.8 38, 56.5 36, 59.2 30.8 C61.2 27.2, 58.8 23.5, 54.5 23.5 Z" fill="#005BAA"/>
-            <path d="M15 36 C20.8 36, 27.5 39.2, 30.8 44.5 L22.5 44.5 C17.2 44.5, 13.5 41.8, 13.5 38.5 C13.5 37, 14 36, 15 36 Z" fill="#005BAA"/>
-            <path d="M61 36 C55.2 36, 48.5 39.2, 45.2 44.5 L53.5 44.5 C58.8 44.5, 62.5 41.8, 62.5 38.5 C62.5 37, 62 36, 61 36 Z" fill="#005BAA"/>
-            <text x="38" y="60" text-anchor="middle" fill="#005BAA" font-family="Arial, sans-serif" font-weight="800" font-size="9.5">GRUP BCA</text>
-            <text x="82" y="59" fill="#005BAA" font-family="'Arial Black', Impact, sans-serif" font-weight="900" font-style="italic" font-size="58" letter-spacing="-1.5">BCA</text>
-          </svg>
-        </div>
-        <div class="brand-titles">
-          <h1>KCU SERANG <span class="retro-tag">80s Retro Edition</span></h1>
-          <p>Year-End Celebration 2026 • Live Video Contest</p>
-        </div>
+    <header class="topbar topbar-compact">
+      <div class="bca-logo-badge" id="secret-logo-trigger" title="BCA KCU Serang">
+        <svg height="28" viewBox="0 0 256 76" xmlns="http://www.w3.org/2000/svg">
+          <path d="M38 6 C56 6, 69 9, 71 24 C73 37, 73 41, 71 53 C69 66, 56 69, 38 69 C20 69, 7 66, 5 53 C3 41, 3 37, 5 24 C7 9, 20 6, 38 6 Z" fill="none" stroke="#005BAA" stroke-width="3.5"/>
+          <path d="M38 13 C43.5 13, 47.5 17.2, 47.5 22.5 C47.5 28.2, 41 35, 39.2 44.5 L36.8 44.5 C35 35, 28.5 28.2, 28.5 22.5 C28.5 17.2, 32.5 13, 38 13 Z" fill="#005BAA"/>
+          <path d="M21.5 23.5 C26.8 23.5, 32 29.2, 34.8 44.5 L32.2 44.5 C28.2 38, 19.5 36, 16.8 30.8 C14.8 27.2, 17.2 23.5, 21.5 23.5 Z" fill="#005BAA"/>
+          <path d="M54.5 23.5 C49.2 23.5, 44 29.2, 41.2 44.5 L43.8 44.5 C47.8 38, 56.5 36, 59.2 30.8 C61.2 27.2, 58.8 23.5, 54.5 23.5 Z" fill="#005BAA"/>
+          <path d="M15 36 C20.8 36, 27.5 39.2, 30.8 44.5 L22.5 44.5 C17.2 44.5, 13.5 41.8, 13.5 38.5 C13.5 37, 14 36, 15 36 Z" fill="#005BAA"/>
+          <path d="M61 36 C55.2 36, 48.5 39.2, 45.2 44.5 L53.5 44.5 C58.8 44.5, 62.5 41.8, 62.5 38.5 C62.5 37, 62 36, 61 36 Z" fill="#005BAA"/>
+          <text x="38" y="60" text-anchor="middle" fill="#005BAA" font-family="Arial, sans-serif" font-weight="800" font-size="9.5">GRUP BCA</text>
+          <text x="82" y="59" fill="#005BAA" font-family="'Arial Black', Impact, sans-serif" font-weight="900" font-style="italic" font-size="58" letter-spacing="-1.5">BCA</text>
+        </svg>
       </div>
 
       <div class="live-traffic-box">
