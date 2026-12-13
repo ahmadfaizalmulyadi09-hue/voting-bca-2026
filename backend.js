@@ -109,9 +109,9 @@ async function pullFromCloud() {
       return false;
     }
     if (data && data.ok && data.state) {
-      lastServerError = "";
       applyServerState(data);
-      return true;
+      lastServerError = data.warning || "";
+      return !data.warning;
     }
   } catch (err) {
     lastServerError = err.message || "Koneksi terputus";
@@ -137,7 +137,7 @@ async function adminApiCall(action, payload = {}) {
       applyServerState(data);
       return { ok: true, data };
     }
-    const errMsg = (data && (data.error || data.reason)) || `HTTP ${res.status}: ${rawText.slice(0, 120)}`;
+    const errMsg = (data && (data.error || data.reason)) || `HTTP ${res.status}: ${rawText.slice(0, 140)}`;
     lastServerError = errMsg;
     return { ok: false, reason: (data && data.reason) || `HTTP_${res.status}`, error: errMsg };
   } catch (err) {
@@ -202,7 +202,7 @@ async function submitVoteToBackend(name, unit, candidateId) {
     return {
       ok: false,
       reason: (data && data.reason) || `HTTP_${res.status}`,
-      error: (data && (data.error || data.reason)) || `HTTP ${res.status}: ${rawText.slice(0, 120)}`
+      error: (data && (data.error || data.reason)) || `HTTP ${res.status}: ${rawText.slice(0, 140)}`
     };
   } catch (err) {
     return { ok: false, reason: "NETWORK_ERROR", error: err.message || "Koneksi terputus" };
