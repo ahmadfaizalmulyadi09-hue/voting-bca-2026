@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>BCA Serang Year-End Celebration 2026 — Live Video Voting (80s Retro Edition)</title>
-  <link rel="stylesheet" href="style.css?v=7" />
+  <link rel="stylesheet" href="style.css?v=8" />
 </head>
 <body>
   <div class="retro-bg"></div>
@@ -98,7 +98,8 @@
         <h3 class="centered-title">🔐 Akses Khusus Panitia</h3>
         <p class="admin-desc">Masukkan PIN Rahasia Panitia yang diatur di server Vercel.</p>
         <input type="password" id="admin-pin-input" class="retro-input pin-field" placeholder="Masukkan PIN Admin" onkeydown="if(event.key==='Enter') verifyAdminPin()" />
-        <button type="button" class="btn-shimmer btn-primary full-width" onclick="verifyAdminPin()">Buka Dashboard Admin</button>
+        <button type="button" class="btn-shimmer btn-primary full-width" id="btn-admin-login" onclick="verifyAdminPin()">Buka Dashboard Admin</button>
+        <div id="admin-login-error" class="admin-login-err" style="display: none;"></div>
       </div>
 
       <div id="admin-dashboard" style="display: none;">
@@ -253,8 +254,8 @@
     <div class="modal-panel reveal-panel-wide"><div id="reveal-stage"></div></div>
   </div>
 
-  <script src="backend.js?v=7"></script>
-  <script src="app.js?v=7"></script>
-  <script src="audit.js?v=7"></script>
+  <script src="backend.js?v=8"></script>
+  <script src="app.js?v=8"></script>
+  <script src="audit.js?v=8"></script>
 </body>
 </html>
