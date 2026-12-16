@@ -121,14 +121,14 @@ function votersToObject(raw) {
 function normalizeLoadedState(rawData) {
   const parsedMeta = parseStatusAndMode(rawData);
   const tieIds = Array.isArray(rawData && rawData.tieCandidateIds)
-    ? rawData.tieCandidateIds.map(x => String(x || "").trim()).filter(Boolean).slice(0, 2)
+    ? rawData.tieCandidateIds.map(x => String(x || "").trim()).filter(Boolean)
     : [];
   return {
     status: parsedMeta.status,
     voterMode: parsedMeta.voterMode,
     viewClosed: Boolean(rawData && rawData.viewClosed),
     videosHidden: Boolean(rawData && rawData.videosHidden),
-    tieRevoteActive: Boolean(rawData && rawData.tieRevoteActive) && tieIds.length === 2,
+    tieRevoteActive: Boolean(rawData && rawData.tieRevoteActive) && tieIds.length >= 2,
     tieCandidateIds: tieIds,
     candidates: Array.isArray(rawData && rawData.candidates) ? rawData.candidates : DEFAULT_CANDIDATES,
     voters: votersToObject(rawData && rawData.voters),
@@ -316,7 +316,7 @@ function sanitizeStateForClient(state, isAdmin) {
     voterMode: state.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
     viewClosed: Boolean(state.viewClosed),
     videosHidden: Boolean(state.videosHidden),
-    tieRevoteActive: Boolean(state.tieRevoteActive) && Array.isArray(state.tieCandidateIds) && state.tieCandidateIds.length === 2,
+    tieRevoteActive: Boolean(state.tieRevoteActive) && Array.isArray(state.tieCandidateIds) && state.tieCandidateIds.length >= 2,
     tieCandidateIds: Array.isArray(state.tieCandidateIds) ? state.tieCandidateIds : [],
     candidates: hideAllVideos ? [] : (Array.isArray(state.candidates) ? state.candidates : []),
     voters: isAdmin ? votersToObject(state.voters) : {},
@@ -441,7 +441,7 @@ module.exports = async function handler(req, res) {
           return res.status(403).json({ ok: false, reason: "CLOSED", error: "Buka saklar voting terlebih dahulu sebelum simulasi." });
         }
 
-        const poolPool = current.tieRevoteActive && current.tieCandidateIds.length === 2
+        const poolPool = current.tieRevoteActive && current.tieCandidateIds.length >= 2
           ? current.candidates.filter(c => current.tieCandidateIds.includes(c.id))
           : current.candidates;
         const pool = poolPool.length > 0 ? poolPool : current.candidates;
