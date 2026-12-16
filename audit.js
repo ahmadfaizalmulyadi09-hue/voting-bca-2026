@@ -100,7 +100,7 @@ const AuditLogModule = (() => {
           <td>
             <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <button type="button" class="btn-shimmer btn-pink btn-void-sm" data-void-key="${esc(row.entryKey)}">Anulir</button>
-              <button type="button" class="btn-shimmer btn-gold btn-void-sm" data-reset-key="${esc(row.entryKey)}" ${resetLeft <= 0 ? "disabled" : ""} title="Reset suara pemilih agar bisa isi ulang (Sisa ${resetLeft}/${row.maxReset}x)">Reset (${resetLeft}/${row.maxReset}x)</button>
+              <button type="button" class="btn-shimmer btn-gold btn-void-sm" data-reset-key="${esc(row.entryKey)}" ${resetLeft <= 0 ? "disabled" : ""} title="Reset 1 suara pemilih agar bisa isi ulang (Sisa ${resetLeft}/${row.maxReset}x)">Reset (${resetLeft}/${row.maxReset}x)</button>
             </div>
           </td>
         </tr>
@@ -131,8 +131,13 @@ const AuditLogModule = (() => {
     if (!confirm(`Anulir suara milik "${label}"?`)) return;
     if (typeof voidVoteOnServer === "function") {
       const res = await voidVoteOnServer(entryKey);
-      if (res && res.ok) { if (typeof renderAll === "function") renderAll(); render(); alert(`Suara "${label}" berhasil dianulir.`); }
-      else alert((res && res.error) || "Gagal menganulir suara di server.");
+      if (res && res.ok) {
+        if (typeof renderAll === "function") renderAll();
+        render();
+        alert(`Suara "${label}" dianulir. Tombol vote langsung aktif kembali tanpa perlu refresh.`);
+      } else {
+        alert((res && res.error) || "Gagal menganulir suara di server.");
+      }
     }
   }
 
@@ -143,8 +148,13 @@ const AuditLogModule = (() => {
     if (!confirm(`Reset 1 suara milik "${label}" agar bisa mengisi ulang?`)) return;
     if (typeof resetVoterVotesOnServer === "function") {
       const res = await resetVoterVotesOnServer(entryKey);
-      if (res && res.ok) { if (typeof renderAll === "function") renderAll(); render(); alert(`1 suara "${label}" berhasil di-reset untuk pengisian ulang.`); }
-      else alert((res && res.error) || "Gagal me-reset suara pemilih.");
+      if (res && res.ok) {
+        if (typeof renderAll === "function") renderAll();
+        render();
+        alert(`1 suara "${label}" di-reset. Pemilih langsung bisa vote ulang tanpa refresh.`);
+      } else {
+        alert((res && res.error) || "Gagal me-reset suara pemilih.");
+      }
     }
   }
 
