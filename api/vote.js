@@ -120,11 +120,19 @@ function votersToObject(raw) {
 
 function normalizeLoadedState(rawData) {
   const parsedMeta = parseStatusAndMode(rawData);
+  const tieIds = Array.isArray(rawData && rawData.tieCandidateIds)
+    ? rawData.tieCandidateIds.map(x => String(x || "").trim()).filter(Boolean).slice(0, 2)
+    : [];
   return {
     status: parsedMeta.status,
     voterMode: parsedMeta.voterMode,
+    viewClosed: Boolean(rawData && rawData.viewClosed),
+    videosHidden: Boolean(rawData && rawData.videosHidden),
+    tieRevoteActive: Boolean(rawData && rawData.tieRevoteActive) && tieIds.length === 2,
+    tieCandidateIds: tieIds,
     candidates: Array.isArray(rawData && rawData.candidates) ? rawData.candidates : DEFAULT_CANDIDATES,
     voters: votersToObject(rawData && rawData.voters),
+    resetCounts: (rawData && rawData.resetCounts && typeof rawData.resetCounts === "object") ? { ...rawData.resetCounts } : {},
     recentLogs: Array.isArray(rawData && rawData.recentLogs) ? rawData.recentLogs : []
   };
 }
@@ -132,8 +140,13 @@ function normalizeLoadedState(rawData) {
 function buildDefaultDbDoc() {
   return {
     status: "OPEN:VIP",
+    viewClosed: false,
+    videosHidden: false,
+    tieRevoteActive: false,
+    tieCandidateIds: [],
     candidates: DEFAULT_CANDIDATES,
     voters: {},
+    resetCounts: {},
     recentLogs: []
   };
 }
@@ -211,8 +224,13 @@ async function loadStateFromSupabase(sb) {
 async function saveStateToSupabase(sb, internalState) {
   const doc = {
     status: encodeCombinedStatus(internalState.status, internalState.voterMode),
+    viewClosed: Boolean(internalState.viewClosed),
+    videosHidden: Boolean(internalState.videosHidden),
+    tieRevoteActive: Boolean(internalState.tieRevoteActive),
+    tieCandidateIds: Array.isArray(internalState.tieCandidateIds) ? internalState.tieCandidateIds : [],
     candidates: Array.isArray(internalState.candidates) ? internalState.candidates : [],
     voters: votersToObject(internalState.voters),
+    resetCounts: internalState.resetCounts || {},
     recentLogs: Array.isArray(internalState.recentLogs) ? internalState.recentLogs : []
   };
 
@@ -248,8 +266,13 @@ function createInitialState() {
   return {
     status: "OPEN",
     voterMode: "VIP_NO_UNIT",
+    viewClosed: false,
+    videosHidden: false,
+    tieRevoteActive: false,
+    tieCandidateIds: [],
     candidates: DEFAULT_CANDIDATES,
     voters: {},
+    resetCounts: {},
     recentLogs: []
   };
 }
@@ -273,12 +296,31 @@ async function getGlobalOnlineCount(sb, currentSid) {
   return trackMemorySessions(currentSid);
 }
 
+function findMyLatestVote(votersObj, devId) {
+  if (!devId || !votersObj || typeof votersObj !== "object") return null;
+  let latest = null;
+  Object.entries(votersObj).forEach(([k, v]) => {
+    if (!v || typeof v !== "object") return;
+    const owner = v.devId || k.split("#")[0];
+    if (owner === devId) {
+      if (!latest || (Number(v.ts) || 0) >= (Number(latest.ts) || 0)) latest = v;
+    }
+  });
+  return latest;
+}
+
 function sanitizeStateForClient(state, isAdmin) {
+  const hideAllVideos = !isAdmin && (Boolean(state.viewClosed) || Boolean(state.videosHidden));
   return {
     status: state.status === "CLOSED" ? "CLOSED" : "OPEN",
     voterMode: state.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
-    candidates: Array.isArray(state.candidates) ? state.candidates : [],
+    viewClosed: Boolean(state.viewClosed),
+    videosHidden: Boolean(state.videosHidden),
+    tieRevoteActive: Boolean(state.tieRevoteActive) && Array.isArray(state.tieCandidateIds) && state.tieCandidateIds.length === 2,
+    tieCandidateIds: Array.isArray(state.tieCandidateIds) ? state.tieCandidateIds : [],
+    candidates: hideAllVideos ? [] : (Array.isArray(state.candidates) ? state.candidates : []),
     voters: isAdmin ? votersToObject(state.voters) : {},
+    resetCounts: isAdmin ? (state.resetCounts || {}) : {},
     recentLogs: Array.isArray(state.recentLogs) ? state.recentLogs : []
   };
 }
@@ -399,8 +441,13 @@ module.exports = async function handler(req, res) {
           return res.status(403).json({ ok: false, reason: "CLOSED", error: "Buka saklar voting terlebih dahulu sebelum simulasi." });
         }
 
+        const poolPool = current.tieRevoteActive && current.tieCandidateIds.length === 2
+          ? current.candidates.filter(c => current.tieCandidateIds.includes(c.id))
+          : current.candidates;
+        const pool = poolPool.length > 0 ? poolPool : current.candidates;
+
         const isVipMode = current.voterMode !== "PARTICIPANT_WITH_UNIT";
-        const pool = isVipMode
+        const whoPool = isVipMode
           ? [
               { name: "Bapak Hendra Kusuma", unit: "Jajaran Atasan / VIP" },
               { name: "Ibu Ratna Dewi", unit: "Jajaran Atasan / VIP" },
@@ -413,8 +460,8 @@ module.exports = async function handler(req, res) {
               { name: "Budi Santoso", unit: "Operasional" },
               { name: "Nadia Putri", unit: "Prioritas" }
             ];
-        const pick = current.candidates[Math.floor(Math.random() * current.candidates.length)];
-        const who = pool[Math.floor(Math.random() * pool.length)];
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        const who = whoPool[Math.floor(Math.random() * whoPool.length)];
         const simDevId = "SIM_" + now + "_" + Math.random().toString(36).substring(2, 6).toUpperCase();
         const logMsgVip = `${maskTrailingClue(who.name)} (VIP) telah memberikan suara rahasia! 🤫`;
         const logMsgPart = `${maskTrailingClue(who.name)} (${maskTrailingClue(who.unit)}) telah memberikan suara rahasia! 🤫`;
@@ -454,9 +501,13 @@ module.exports = async function handler(req, res) {
       const adminActions = new Set([
         "toggle_voting",
         "set_voter_mode",
+        "toggle_view_access",
+        "toggle_videos_hidden",
+        "set_tie_revote",
         "add_candidate",
         "delete_candidate",
         "void_vote",
+        "reset_voter_votes",
         "reset_votes"
       ]);
 
@@ -525,7 +576,7 @@ module.exports = async function handler(req, res) {
       }
 
       const normalizedState = normalizeLoadedState(data);
-      const myVote = devId && normalizedState.voters[devId] ? normalizedState.voters[devId] : null;
+      const myVote = devId ? findMyLatestVote(normalizedState.voters, devId) : null;
       return res.status(200).json({ ok: true, state: sanitizeStateForClient(normalizedState, isAdmin), myVote, onlineCount, warning: "" });
     }
 
