@@ -3,6 +3,7 @@ let logoTapCount = 0;
 let logoTapTimer = null;
 let lastRenderedCandidateSig = "";
 const revealedSecretCards = new Set();
+let qcAdminRevealAll = false;
 
 function escapeHtml(str) {
   return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -192,14 +193,12 @@ function updateSyncLabels(isConnected) {
   const adminAlert = document.getElementById("admin-server-alert");
 
   if (isConnected) {
-    qcLabel.innerHTML = "🟢 Live Cloud Sync Aktif (Server Terlindungi)";
-    qcLabel.style.color = "#4ade80";
+    if (qcLabel) { qcLabel.innerHTML = "🟢 Live Cloud Sync Aktif (Server Terlindungi)"; qcLabel.style.color = "#4ade80"; }
     if (adminStatus) adminStatus.innerText = "✅ Terhubung ke Secure Server (/api/vote)";
     if (adminAlert && !lastServerError) adminAlert.style.display = "none";
   } else {
     const errInfo = lastServerError ? ` (${escapeHtml(lastServerError)})` : "";
-    qcLabel.innerHTML = `🟡 Menghubungkan ke Server...${errInfo}`;
-    qcLabel.style.color = "#f5b841";
+    if (qcLabel) { qcLabel.innerHTML = `🟡 Menghubungkan ke Server...${errInfo}`; qcLabel.style.color = "#f5b841"; }
     if (adminStatus) adminStatus.innerText = `⚠️ Gangguan koneksi${errInfo}`;
     if (adminAlert && lastServerError) { adminAlert.style.display = "block"; adminAlert.innerHTML = `⚠️ <strong>Info Server:</strong> ${escapeHtml(lastServerError)}`; }
   }
@@ -212,9 +211,28 @@ function showAdminError(msg) {
 }
 
 function toggleCardSecret(candidateId) {
+  if (!isAdminUnlocked) return;
   if (revealedSecretCards.has(candidateId)) revealedSecretCards.delete(candidateId);
   else revealedSecretCards.add(candidateId);
   syncVotingCardsState();
+}
+
+function countMyVotesInState(nameVal, unitVal, isVipMode) {
+  const devId = getDeviceId();
+  const normName = String(nameVal || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const normUnit = String(unitVal || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const votersObj = appState.voters && typeof appState.voters === "object" ? appState.voters : {};
+  let count = 0;
+  Object.entries(votersObj).forEach(([k, v]) => {
+    if (!v || typeof v !== "object") return;
+    const owner = v.devId || k.split("#")[0];
+    const vName = String(v.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const vUnit = String(v.unit || "").trim().toLowerCase().replace(/\s+/g, " ");
+    if (owner === devId || (normName && vName === normName && (isVipMode || !normUnit || vUnit === normUnit))) {
+      count++;
+    }
+  });
+  return count;
 }
 
 function renderAll() {
@@ -231,17 +249,30 @@ function renderAll() {
 function renderVotingCardsStructure() {
   const grid = document.getElementById("video-grid");
   if (!grid) return;
+
+  const hideAll = !isAdminUnlocked && (Boolean(appState.viewClosed) || Boolean(appState.videosHidden));
+  if (hideAll) {
+    lastRenderedCandidateSig = "HIDDEN_VIEW";
+    grid.innerHTML = `<div class="admin-card" style="grid-column:1/-1;text-align:center;padding:32px;"><h3>🔒 Akses Video Sedang Ditutup / Disembunyikan Panitia</h3><p style="font-size:13px;color:#94a3b8;margin-top:6px;">Silakan ikuti arahan panitia atau scan barcode sesi berikutnya.</p></div>`;
+    return;
+  }
+
   const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
   if (candidates.length === 0) {
     lastRenderedCandidateSig = "";
     grid.innerHTML = `<div class="admin-card" style="grid-column:1/-1;text-align:center;padding:32px;"><h3>⏳ Belum ada video peserta terdaftar.</h3></div>`;
     return;
   }
-  const sig = candidates.map(c => `${c.id}::${c.title}::${c.team}::${c.url}`).join("||");
+
+  const tieSet = new Set(Array.isArray(appState.tieCandidateIds) ? appState.tieCandidateIds : []);
+  const filterTie = Boolean(appState.tieRevoteActive) && tieSet.size === 2;
+  const visibleList = filterTie ? candidates.filter(c => tieSet.has(c.id)) : candidates;
+
+  const sig = visibleList.map(c => `${c.id}::${c.title}::${c.team}::${c.url}::${isAdminUnlocked ? 1 : 0}`).join("||");
   if (sig === lastRenderedCandidateSig) return;
   lastRenderedCandidateSig = sig;
 
-  grid.innerHTML = candidates.map((c, idx) => `
+  grid.innerHTML = visibleList.map((c, idx) => `
     <article class="video-card" id="video-card-${c.id}">
       <div class="video-frame-box">
         <span class="video-number-tag">KANDIDAT #0${idx + 1}</span>
@@ -255,13 +286,13 @@ function renderVotingCardsStructure() {
         </div>
         <div>
           <div class="card-footer">
-            <div class="secret-vote-group">
+            <div class="secret-vote-group" style="display:${isAdminUnlocked ? "inline-flex" : "none"};">
               <span class="vote-counter-pill" id="card-votes-${c.id}">🔥 *** Suara</span>
               <button type="button" class="btn-eye-toggle" id="card-eye-${c.id}" onclick="toggleCardSecret('${c.id}')" title="Tampilkan / Sembunyikan Jumlah Suara">👁️</button>
             </div>
             <button type="button" class="btn-shimmer btn-primary" id="card-btn-${c.id}" onclick="castVote('${c.id}')">🗳️ Vote Video Ini</button>
           </div>
-          <div class="card-barchart-box">
+          <div class="card-barchart-box" style="display:${isAdminUnlocked ? "block" : "none"};">
             <div class="card-bar-meta">
               <span id="card-bar-label-${c.id}">Perolehan Suara (Klik 👁️ untuk intip)</span>
               <span class="card-bar-pct" id="card-bar-pct-${c.id}">***</span>
@@ -277,10 +308,13 @@ function renderVotingCardsStructure() {
 function syncVotingCardsState() {
   const isClosed = appState.status === "CLOSED";
   const isVipMode = appState.voterMode !== "PARTICIPANT_WITH_UNIT";
+  const maxVotes = isVipMode ? 3 : 1;
   const voterBar = document.getElementById("voter-bar-container");
   const unitGroup = document.getElementById("voter-unit-group");
   const heroDesc = document.getElementById("hero-mode-desc");
   const badge = document.getElementById("voter-status-badge");
+  const tieSet = new Set(Array.isArray(appState.tieCandidateIds) ? appState.tieCandidateIds : []);
+  const isTieMode = Boolean(appState.tieRevoteActive) && tieSet.size === 2;
 
   if (voterBar && unitGroup) {
     unitGroup.style.display = isVipMode ? "none" : "flex";
@@ -288,21 +322,23 @@ function syncVotingCardsState() {
   }
   if (heroDesc) {
     if (isClosed) heroDesc.innerHTML = `Sesi voting saat ini telah <strong>DITUTUP</strong> oleh panitia. Terima kasih atas partisipasi Anda!`;
-    else if (isVipMode) heroDesc.innerHTML = `👔 <strong>Sesi Voting Jajaran Atasan / VIP</strong> — Isi Nama Lengkap, lalu klik <strong>Vote Video Ini</strong>.`;
+    else if (isTieMode) heroDesc.innerHTML = `⚖️ <strong>Sesi Vote Ulang Seri</strong> — Pilih salah satu dari <strong>2 video yang seri</strong>.`;
+    else if (isVipMode) heroDesc.innerHTML = `👔 <strong>Sesi Voting Jajaran Atasan / VIP</strong> — Hak suara hingga <strong>3x</strong> (Juara 1–3 / seri).`;
     else heroDesc.innerHTML = `👥 <strong>Sesi Voting Partisipan / Karyawan</strong> — Isi Nama &amp; Divisi/Unit Kerja, lalu klik <strong>Vote Video Ini</strong>.`;
   }
 
-  const devId = getDeviceId();
-  const myVotedId = localStorage.getItem(APP_CONFIG.STORAGE_KEY_VOTED) || (myCloudVote && myCloudVote.candidateId) || (appState.voters && appState.voters[devId] && appState.voters[devId].candidateId) || "";
   const voterNameVal = (document.getElementById("voter-name")?.value || "").trim();
   const voterUnitVal = (document.getElementById("voter-unit")?.value || "").trim();
   const isIdentityReady = isVipMode ? voterNameVal.length > 0 : (voterNameVal.length > 0 && voterUnitVal.length > 0);
+  const myUsedVotes = countMyVotesInState(voterNameVal, voterUnitVal, isVipMode);
+  const localVotedId = localStorage.getItem(APP_CONFIG.STORAGE_KEY_VOTED) || (myCloudVote && myCloudVote.candidateId) || "";
+  const remainingVotes = isAdminUnlocked ? Math.max(0, maxVotes - myUsedVotes) : (localVotedId ? 0 : 1);
 
   if (badge) {
     if (isClosed) { badge.className = "vote-status-badge closed-lock"; badge.innerText = "🔒 Voting Ditutup Panitia"; }
-    else if (myVotedId) { badge.className = "vote-status-badge locked"; badge.innerText = "✅ Suara Kamu Sudah Masuk!"; }
+    else if (remainingVotes <= 0) { badge.className = "vote-status-badge locked"; badge.innerText = "✅ Hak Suara Sudah Terpakai!"; }
     else if (!isIdentityReady) { badge.className = "vote-status-badge locked"; badge.innerText = isVipMode ? "⚠️ Isi Nama Lengkap Dulu" : "⚠️ Isi Nama & Unit Kerja Dulu"; }
-    else { badge.className = "vote-status-badge"; badge.innerText = isVipMode ? "✅ Hak Suara VIP: Tersedia (1x)" : "✅ Hak Suara: Tersedia (1x)"; }
+    else { badge.className = "vote-status-badge"; badge.innerText = isVipMode ? `✅ Hak Suara VIP: Tersedia (${remainingVotes}x)` : `✅ Hak Suara: Tersedia (${remainingVotes}x)`; }
   }
 
   const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
@@ -311,8 +347,8 @@ function syncVotingCardsState() {
   candidates.forEach(c => {
     const v = Number(c.votes) || 0;
     const pct = totalVotes > 0 ? Math.round((v / totalVotes) * 100) : 0;
-    const isRevealed = revealedSecretCards.has(c.id);
-    const isMyPick = myVotedId === c.id;
+    const isRevealed = isAdminUnlocked && revealedSecretCards.has(c.id);
+    const isMyPick = localVotedId === c.id;
 
     document.getElementById("video-card-" + c.id)?.classList.toggle("voted-card", isMyPick);
     const voteEl = document.getElementById("card-votes-" + c.id);
@@ -327,12 +363,22 @@ function syncVotingCardsState() {
     if (barLabelEl) barLabelEl.innerText = isRevealed ? `Perolehan: ${v} dari ${totalVotes} Suara` : `Perolehan Suara (Klik 👁️ untuk intip)`;
     if (barPctEl) barPctEl.innerText = isRevealed ? `${pct}%` : "***";
     if (barFillEl) { barFillEl.classList.toggle("secret-masked", !isRevealed); barFillEl.style.width = isRevealed ? `${pct}%` : "100%"; }
+
     if (btnEl) {
-      if (isMyPick) { btnEl.className = "btn-shimmer btn-gold"; btnEl.disabled = true; btnEl.innerText = "⭐ Pilihan Kamu"; }
-      else if (isClosed) { btnEl.className = "btn-shimmer btn-ghost"; btnEl.disabled = true; btnEl.innerText = "🔒 Voting Ditutup"; }
-      else if (myVotedId) { btnEl.className = "btn-shimmer btn-ghost"; btnEl.disabled = true; btnEl.innerText = "Terkunci"; }
-      else if (!isIdentityReady) { btnEl.className = "btn-shimmer btn-ghost"; btnEl.disabled = true; btnEl.innerText = isVipMode ? "🔒 Isi Nama Dulu" : "🔒 Isi Nama & Unit Dulu"; }
-      else { btnEl.className = "btn-shimmer btn-primary"; btnEl.disabled = false; btnEl.innerText = "🗳️ Vote Video Ini"; }
+      if (isClosed) { btnEl.className = "btn-shimmer btn-ghost"; btnEl.disabled = true; btnEl.innerText = "🔒 Voting Ditutup"; }
+      else if (remainingVotes <= 0) {
+        btnEl.className = isMyPick ? "btn-shimmer btn-gold" : "btn-shimmer btn-ghost";
+        btnEl.disabled = true;
+        btnEl.innerText = isMyPick ? "⭐ Pilihan Kamu" : "Terkunci";
+      } else if (!isIdentityReady) {
+        btnEl.className = "btn-shimmer btn-ghost";
+        btnEl.disabled = true;
+        btnEl.innerText = isVipMode ? "🔒 Isi Nama Dulu" : "🔒 Isi Nama & Unit Dulu";
+      } else {
+        btnEl.className = "btn-shimmer btn-primary";
+        btnEl.disabled = false;
+        btnEl.innerText = isVipMode ? `🗳️ Vote Video Ini (${remainingVotes}x)` : "🗳️ Vote Video Ini";
+      }
     }
   });
 }
@@ -345,7 +391,6 @@ async function castVote(candidateId) {
 
   if (!name) { alert("Harap isi Nama Lengkap terlebih dahulu!"); document.getElementById("voter-name").focus(); return; }
   if (!isVipMode && !unit) { alert("Harap isi Divisi / Unit Kerja terlebih dahulu!"); document.getElementById("voter-unit").focus(); return; }
-  if (localStorage.getItem(APP_CONFIG.STORAGE_KEY_VOTED)) { alert("Perangkat ini sudah digunakan untuk memilih!"); return; }
 
   const btn = document.getElementById("card-btn-" + candidateId);
   if (btn) { btn.disabled = true; btn.innerText = "⏳ Mengirim Suara..."; }
@@ -354,7 +399,7 @@ async function castVote(candidateId) {
   if (!result.ok) {
     renderAll();
     if (result.reason === "CLOSED") alert("Maaf, waktu voting baru saja ditutup panitia.");
-    else if (result.reason === "ALREADY_VOTED") alert("Suara dari perangkat ini sudah tercatat sebelumnya.");
+    else if (result.reason === "ALREADY_VOTED") alert(result.error || "Hak suara sudah digunakan.");
     else alert(`Gagal mengirim suara ke server:\n${result.error || result.reason}`);
     return;
   }
@@ -364,30 +409,46 @@ async function castVote(candidateId) {
 }
 
 function renderQuickCount() {
+  const revealBtn = document.getElementById("btn-reveal-winner");
+  if (revealBtn) revealBtn.style.display = isAdminUnlocked ? "inline-flex" : "none";
+
+  const canSeeCounts = Boolean(isAdminUnlocked && qcAdminRevealAll);
   const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
-  const sorted = [...candidates].sort((a, b) => (b.votes || 0) - (a.votes || 0));
+  const sorted = canSeeCounts
+    ? [...candidates].sort((a, b) => (b.votes || 0) - (a.votes || 0))
+    : [...candidates];
   const totalVotes = sorted.reduce((acc, item) => acc + (Number(item.votes) || 0), 0);
-  document.getElementById("qc-total-votes").innerText = totalVotes;
+
+  const totalEl = document.getElementById("qc-total-votes");
+  if (totalEl) totalEl.innerText = canSeeCounts ? totalVotes : "***";
 
   const list = document.getElementById("leaderboard-list");
+  if (!list) return;
   if (sorted.length === 0) {
     list.innerHTML = `<div class="admin-card" style="text-align:center;padding:28px;color:#94a3b8;">Belum ada data video yang dimuat dari server.</div>`;
     return;
   }
-  list.innerHTML = sorted.map((c, idx) => {
+
+  const adminToolbar = isAdminUnlocked
+    ? `<div style="display:flex;justify-content:flex-end;margin-bottom:4px;"><button type="button" class="btn-shimmer btn-gold" onclick="qcAdminRevealAll=!qcAdminRevealAll;renderQuickCount();">${qcAdminRevealAll ? "🙈 Sensor Polling Kembali" : "👁️ Intip / Show Polling Admin"}</button></div>`
+    : "";
+
+  list.innerHTML = adminToolbar + sorted.map((c, idx) => {
     const v = Number(c.votes) || 0;
     const pct = totalVotes > 0 ? Math.round((v / totalVotes) * 100) : 0;
-    const medal = idx === 0 && v > 0 ? "🥇" : idx === 1 && v > 0 ? "🥈" : idx === 2 && v > 0 ? "🥉" : `#${idx + 1}`;
+    const medal = canSeeCounts
+      ? (idx === 0 && v > 0 ? "🥇" : idx === 1 && v > 0 ? "🥈" : idx === 2 && v > 0 ? "🥉" : `#${idx + 1}`)
+      : `#${idx + 1}`;
     return `
-      <div class="lb-row ${idx === 0 && v > 0 ? "rank-1" : ""}">
+      <div class="lb-row ${canSeeCounts && idx === 0 && v > 0 ? "rank-1" : ""}">
         <div class="lb-top">
           <div class="lb-rank-info">
             <div class="rank-badge">${medal}</div>
             <div><div class="lb-title">${escapeHtml(c.title)}</div><div class="lb-sub">🏢 ${escapeHtml(c.team)}</div></div>
           </div>
-          <div class="lb-score"><strong>${v} Suara</strong><span>${pct}%</span></div>
+          <div class="lb-score"><strong>${canSeeCounts ? `${v} Suara` : "*** Suara"}</strong><span>${canSeeCounts ? `${pct}%` : "***"}</span></div>
         </div>
-        <div class="bar-track"><div class="bar-fill" style="width:${pct}%;"></div></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${canSeeCounts ? `${pct}%` : "0%"};"></div></div>
       </div>
     `;
   }).join("");
@@ -416,6 +477,7 @@ function closeQrModal() { document.getElementById("qr-modal").style.display = "n
 function toggleFullscreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen().catch(() => {}); }
 
 function startWinnerReveal() {
+  if (!isAdminUnlocked) return;
   const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
   const totalVotes = candidates.reduce((acc, item) => acc + (Number(item.votes) || 0), 0);
   if (totalVotes <= 0) { alert("Belum ada suara yang masuk (Total: 0 Suara)!"); return; }
@@ -429,11 +491,11 @@ function startWinnerReveal() {
     else {
       clearInterval(timer);
       fireConfetti();
-      const top3 = [...candidates].filter(c => (Number(c.votes) || 0) > 0).sort((a, b) => (Number(b.votes) || 0) - (Number(a.votes) || 0)).slice(0, 3);
+      const top3 = [...candidates].sort((a, b) => (Number(b.votes) || 0) - (Number(a.votes) || 0)).slice(0, 3);
       const medals = ["🥇 JUARA 1", "🥈 JUARA 2", "🥉 JUARA 3"];
       stage.innerHTML = `
         <div class="retro-tag modal-tag">BCA Serang Year-End Awards 2026</div>
-        <h2 style="font-size:24px;font-weight:900;color:var(--bca-gold);margin-bottom:16px;">🏆 PEMENANG VIDEO TERBAIK!</h2>
+        <h2 style="font-size:24px;font-weight:900;color:var(--bca-gold);margin-bottom:16px;">🏆 PEMENANG VIDEO TERBAIK (JUARA 1–3)!</h2>
         <div class="podium-list">${top3.map((w, i) => `<div class="podium-item ${i === 0 ? "champion" : ""}"><div><div style="font-size:11px;font-weight:900;color:var(--neon-cyan);">${medals[i]}</div><div style="font-size:15px;font-weight:800;color:#fff;">${escapeHtml(w.title)}</div><div style="font-size:12px;color:#94a3b8;">${escapeHtml(w.team)}</div></div><div style="font-size:18px;font-weight:900;color:var(--bca-gold);">${w.votes || 0} Suara</div></div>`).join("")}</div>
         <button type="button" class="btn-shimmer btn-primary full-width" onclick="document.getElementById('reveal-modal').style.display='none'">Tutup Panggung Pemenang</button>
       `;
@@ -469,6 +531,27 @@ function renderAdminAccessControls() {
 
   badge.className = isClosed ? "access-live-badge is-closed" : "access-live-badge";
   badge.innerText = `${isClosed ? "🔴 DITUTUP" : "🟢 DIBUKA"} • ${isVipMode ? "SESI VIP ATASAN" : "SESI PARTISIPAN"}`;
+
+  const viewBtn = document.getElementById("btn-toggle-view-access");
+  if (viewBtn) viewBtn.innerText = appState.viewClosed ? "🔓 Buka Akses View (Saat Ini Ditutup)" : "🚫 Tutup Akses View (Setelah CEO Vote)";
+
+  const hideBtn = document.getElementById("btn-toggle-hide-videos");
+  if (hideBtn) hideBtn.innerText = appState.videosHidden ? "👁️ Show Semua Video (Saat Ini Hide)" : "🙈 Hide Semua Video (Sebelum Mulai)";
+
+  const selA = document.getElementById("tie-cand-a");
+  const selB = document.getElementById("tie-cand-b");
+  const cands = Array.isArray(appState.candidates) ? appState.candidates : [];
+  if (selA && selB) {
+    const prevA = selA.value || (appState.tieCandidateIds[0] || "");
+    const prevB = selB.value || (appState.tieCandidateIds[1] || "");
+    const opts = cands.map((c, i) => `<option value="${escapeHtml(c.id)}">#0${i + 1} ${escapeHtml(c.title)}</option>`).join("");
+    selA.innerHTML = opts;
+    selB.innerHTML = opts;
+    if (prevA) selA.value = prevA;
+    if (prevB) selB.value = prevB;
+  }
+  const tieStatus = document.getElementById("tie-revote-status");
+  if (tieStatus) tieStatus.innerText = appState.tieRevoteActive ? "⚖️ Mode Seri Aktif (Hanya 2 Video Terpilih)" : "Mode Seri Nonaktif";
 }
 
 async function handleToggleVoting() {
@@ -496,6 +579,37 @@ async function handleSetVoterMode(voterMode) {
   }
 }
 
+async function handleToggleViewAccess() {
+  if (!isAdminUnlocked) return;
+  const res = await toggleViewAccessOnServer();
+  if (res.ok) renderAll();
+  else showAdminError(res.error || res.reason);
+}
+
+async function handleToggleVideosHidden() {
+  if (!isAdminUnlocked) return;
+  const res = await toggleVideosHiddenOnServer();
+  if (res.ok) renderAll();
+  else showAdminError(res.error || res.reason);
+}
+
+async function handleActivateTieRevote() {
+  if (!isAdminUnlocked) return;
+  const idA = document.getElementById("tie-cand-a")?.value || "";
+  const idB = document.getElementById("tie-cand-b")?.value || "";
+  if (!idA || !idB || idA === idB) { alert("Pilih 2 video berbeda yang memperoleh suara seri!"); return; }
+  const res = await setTieRevoteOnServer(true, idA, idB);
+  if (res.ok) renderAll();
+  else showAdminError(res.error || res.reason);
+}
+
+async function handleClearTieRevote() {
+  if (!isAdminUnlocked) return;
+  const res = await setTieRevoteOnServer(false, "", "");
+  if (res.ok) renderAll();
+  else showAdminError(res.error || res.reason);
+}
+
 function activateUnlockedAdminUi() {
   isAdminUnlocked = true;
   const navAdmin = document.getElementById("nav-admin");
@@ -503,6 +617,7 @@ function activateUnlockedAdminUi() {
   document.getElementById("admin-login-box").style.display = "none";
   document.getElementById("admin-dashboard").style.display = "block";
   document.getElementById("btn-sim-vote").style.display = "inline-flex";
+  document.getElementById("btn-reveal-winner").style.display = "inline-flex";
 }
 
 async function verifyAdminPin() {
@@ -536,12 +651,15 @@ async function verifyAdminPin() {
 
 function lockAdminSession() {
   isAdminUnlocked = false;
+  qcAdminRevealAll = false;
+  revealedSecretCards.clear();
   sessionAdminPin = "";
   sessionStorage.removeItem(APP_CONFIG.SESSION_KEY_PIN);
   appState.voters = {};
   document.getElementById("admin-dashboard").style.display = "none";
   document.getElementById("admin-login-box").style.display = "block";
   document.getElementById("btn-sim-vote").style.display = "none";
+  document.getElementById("btn-reveal-winner").style.display = "none";
   document.getElementById("nav-admin").style.display = "none";
   switchView("vote");
 }
@@ -554,15 +672,33 @@ async function handleConnectFirebase() {
 }
 
 async function handleAddCandidate() {
-  const title = document.getElementById("new-vid-title").value.trim();
-  const team = document.getElementById("new-vid-team").value.trim() || "Tim BCA Serang";
-  const url = document.getElementById("new-vid-url").value.trim();
-  if (!title || !url) { alert("Judul karya dan Link Video wajib diisi!"); return; }
-  const res = await addCandidateOnServer(title, team, url);
+  const titleEl = document.getElementById("new-vid-title");
+  const teamEl = document.getElementById("new-vid-team");
+  const urlEl = document.getElementById("new-vid-url");
+  const titleVal = (titleEl ? titleEl.value : "").trim();
+  const teamVal = (teamEl ? teamEl.value : "").trim();
+  const urlVal = (urlEl ? urlEl.value : "").trim();
+
+  const mainInput = titleVal || urlVal;
+  if (!mainInput) { alert("Isi field terlebih dahulu!"); return; }
+
+  let finalTitle = titleVal;
+  let finalUrl = urlVal;
+  if (!finalUrl && /^https?:\/\//i.test(mainInput)) {
+    finalUrl = mainInput;
+    finalTitle = "Video Kandidat";
+  } else if (!finalTitle && finalUrl) {
+    finalTitle = "Video Kandidat";
+  } else if (!finalUrl) {
+    finalUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  }
+
+  const finalTeam = teamVal || "Tim BCA Serang";
+  const res = await addCandidateOnServer(finalTitle, finalTeam, finalUrl);
   if (res.ok) {
-    document.getElementById("new-vid-title").value = "";
-    document.getElementById("new-vid-team").value = "";
-    document.getElementById("new-vid-url").value = "";
+    if (titleEl) titleEl.value = "";
+    if (teamEl) teamEl.value = "";
+    if (urlEl) urlEl.value = "";
     renderAll();
   } else {
     showAdminError(res.error || res.reason);
@@ -629,7 +765,7 @@ async function bootstrapApp() {
     const localRaw = localStorage.getItem(APP_CONFIG.STORAGE_KEY_STATE);
     if (localRaw) {
       const parsed = JSON.parse(localRaw);
-      if (parsed && Array.isArray(parsed.candidates) && parsed.candidates.length > 0) appState = parsed;
+      if (parsed && Array.isArray(parsed.candidates)) appState = { ...appState, ...parsed };
     }
   } catch (e) {}
 
