@@ -5,9 +5,9 @@ const FALLBACK_CANDIDATES = [
 
 const APP_CONFIG = {
   API_ENDPOINT: "/api/vote",
-  STORAGE_KEY_STATE: "bca_2026_retro_state_v12",
-  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v12",
-  STORAGE_KEY_DEV: "bca_2026_device_id_v12",
+  STORAGE_KEY_STATE: "bca_2026_retro_state_v13",
+  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v13",
+  STORAGE_KEY_DEV: "bca_2026_device_id_v13",
   SESSION_KEY_TAB: "bca_2026_live_sid_v1",
   SESSION_KEY_PIN: "bca_2026_admin_pin_v1"
 };
@@ -50,6 +50,39 @@ function getLiveSessionId() {
   return sid;
 }
 
+function clearLocalVoteStateForIdentity(nameVal, unitVal, devIdHint) {
+  localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
+  myCloudVote = null;
+  const targetDev = devIdHint || getDeviceId();
+  const normName = String(nameVal || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const normUnit = String(unitVal || "").trim().toLowerCase().replace(/\s+/g, " ");
+
+  if (typeof localVipVoteTracker !== "undefined" && localVipVoteTracker instanceof Map) {
+    for (const k of Array.from(localVipVoteTracker.keys())) {
+      const parts = k.split("|");
+      if (parts[0] === targetDev || (normName && parts[1] === normName)) {
+        localVipVoteTracker.delete(k);
+      }
+    }
+  }
+
+  if (appState && appState.voters && typeof appState.voters === "object") {
+    const nextVoters = {};
+    Object.entries(appState.voters).forEach(([k, v]) => {
+      if (!v || typeof v !== "object") return;
+      const owner = v.devId || k.split("#")[0];
+      const vName = String(v.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const vUnit = String(v.unit || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const matchDev = owner === targetDev;
+      const matchName = normName && vName === normName && (!normUnit || vUnit === normUnit);
+      if (!matchDev && !matchName) {
+        nextVoters[k] = v;
+      }
+    });
+    appState.voters = nextVoters;
+  }
+}
+
 async function verifyPinOnServer(pin) {
   try {
     const res = await fetch(APP_CONFIG.API_ENDPOINT, {
@@ -78,9 +111,10 @@ async function verifyPinOnServer(pin) {
 
 function applyServerState(data) {
   if (!data || !data.state) return;
+  const isAdminNow = typeof isAdminUnlocked !== "undefined" && Boolean(isAdminUnlocked);
   const rawVoters = data.state.voters;
   const serverCandidates = Array.isArray(data.state.candidates) ? data.state.candidates : [];
-  const hideAll = !isAdminUnlocked && (Boolean(data.state.viewClosed) || Boolean(data.state.videosHidden));
+  const hideAll = !isAdminNow && (Boolean(data.state.viewClosed) || Boolean(data.state.videosHidden));
   const tieIds = Array.isArray(data.state.tieCandidateIds) ? data.state.tieCandidateIds : [];
 
   appState = {
@@ -171,19 +205,35 @@ async function deleteCandidateOnServer(id) { return await adminApiCall("delete_c
 
 async function resetVotesOnServer() {
   const res = await adminApiCall("reset_votes", {});
-  if (res.ok) { myCloudVote = null; localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED); }
+  if (res.ok) {
+    clearLocalVoteStateForIdentity("", "", "");
+  }
   return res;
 }
 
 async function voidVoteOnServer(entryKey) {
+  const targetVoter = (appState && appState.voters && appState.voters[entryKey]) || null;
   const res = await adminApiCall("void_vote", { entryKey });
-  if (res.ok && entryKey.startsWith(getDeviceId())) { myCloudVote = null; localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED); }
+  if (res.ok) {
+    if (targetVoter) {
+      clearLocalVoteStateForIdentity(targetVoter.name, targetVoter.unit, targetVoter.devId);
+    } else if (entryKey.startsWith(getDeviceId())) {
+      clearLocalVoteStateForIdentity("", "", getDeviceId());
+    }
+  }
   return res;
 }
 
 async function resetVoterVotesOnServer(entryKey) {
+  const targetVoter = (appState && appState.voters && appState.voters[entryKey]) || null;
   const res = await adminApiCall("reset_voter_votes", { entryKey });
-  if (res.ok && entryKey.startsWith(getDeviceId())) { myCloudVote = null; localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED); }
+  if (res.ok) {
+    if (targetVoter) {
+      clearLocalVoteStateForIdentity(targetVoter.name, targetVoter.unit, targetVoter.devId);
+    } else if (entryKey.startsWith(getDeviceId())) {
+      clearLocalVoteStateForIdentity("", "", getDeviceId());
+    }
+  }
   return res;
 }
 
