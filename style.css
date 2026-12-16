@@ -190,7 +190,7 @@ body { font-family: "Inter", "Segoe UI", system-ui, sans-serif; background: var(
 
 /* ===== TOP INFINITE MARQUEE TICKER (✦ EDITION) ===== */
 .top-marquee-bar {
-  position: sticky;Z
+  position: sticky;
   top: 0;
   z-index: 95;
   width: 100%;
