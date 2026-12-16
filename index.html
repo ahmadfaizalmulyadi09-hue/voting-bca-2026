@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>BCA Serang Year-End Celebration 2026 — Live Video Voting (80s Retro Edition)</title>
-  <link rel="stylesheet" href="style.css?v=12" />
+  <link rel="stylesheet" href="style.css?v=13" />
 </head>
 <body>
   <div class="retro-bg"></div>
@@ -138,7 +138,7 @@
           <div class="audit-header-row">
             <div>
               <h3>🎛️ Kontrol Sesi &amp; Tampilan Video</h3>
-              <p class="admin-help-text audit-sub-note">Atur status voting, visibilitas tayangan video, sesi pemilih, serta vote ulang nilai draw.</p>
+              <p class="admin-help-text audit-sub-note">Atur status voting, saklar tutup akses view, sesi pemilih, serta deteksi vote ulang draw.</p>
             </div>
             <span class="access-live-badge" id="admin-active-mode-badge">MEMUAT STATUS...</span>
           </div>
@@ -156,7 +156,7 @@
           </div>
 
           <div class="flex-row-wrap" style="margin-bottom: 16px;">
-            <button type="button" class="btn-shimmer btn-pink" id="btn-toggle-view-access" onclick="handleToggleViewAccess()">🚫 Tutup Akses View (Setelah VIP Vote)</button>
+            <button type="button" class="btn-shimmer btn-pink" id="btn-toggle-view-access" onclick="handleToggleViewAccess()">🚫 Tutup Akses View: NONAKTIF (Klik Aktifkan)</button>
             <button type="button" class="btn-shimmer btn-cyan" id="btn-toggle-hide-videos" onclick="handleToggleVideosHidden()">🙈 Hide Semua Video (Sebelum Mulai)</button>
           </div>
 
@@ -215,16 +215,16 @@
           <h3>🎬 Tambah &amp; Kelola Video Peserta</h3>
           <div class="admin-grid-form">
             <div class="field-group">
-              <label for="new-vid-title">Judul Karya Video</label>
-              <input type="text" id="new-vid-title" class="retro-input" placeholder="Misal: Back to 80s Serang" />
+              <label for="new-vid-title">Judul Karya Video (Opsional)</label>
+              <input type="text" id="new-vid-title" class="retro-input" placeholder="Opsional — misal: Back to 80s Serang" />
             </div>
             <div class="field-group">
               <label for="new-vid-team">Nama Tim / Divisi (Opsional)</label>
               <input type="text" id="new-vid-team" class="retro-input" placeholder="Opsional — misal: Tim CSO" />
             </div>
             <div class="field-group">
-              <label for="new-vid-url">Link Video (YouTube / Google Drive / MP4)</label>
-              <input type="text" id="new-vid-url" class="retro-input" placeholder="https://youtu.be/..." />
+              <label for="new-vid-url">Link Video (Wajib)</label>
+              <input type="text" id="new-vid-url" class="retro-input" placeholder="https://youtu.be/... (wajib)" required />
             </div>
             <button type="button" class="btn-shimmer btn-gold" onclick="handleAddCandidate()">+ Tambah Video</button>
           </div>
@@ -298,8 +298,8 @@
     <div class="modal-panel reveal-panel-wide"><div id="reveal-stage"></div></div>
   </div>
 
-  <script src="backend.js?v=12"></script>
-  <script src="app.js?v=12"></script>
-  <script src="audit.js?v=12"></script>
+  <script src="backend.js?v=13"></script>
+  <script src="app.js?v=13"></script>
+  <script src="audit.js?v=13"></script>
 </body>
 </html>
