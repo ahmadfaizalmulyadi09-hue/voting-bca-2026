@@ -100,7 +100,7 @@ const AuditLogModule = (() => {
           <td>
             <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <button type="button" class="btn-shimmer btn-pink btn-void-sm" data-void-key="${esc(row.entryKey)}">Anulir</button>
-              <button type="button" class="btn-shimmer btn-gold btn-void-sm" data-reset-key="${esc(row.entryKey)}" ${resetLeft <= 0 ? "disabled" : ""} title="Reset suara pemilih (Sisa ${resetLeft}/${row.maxReset}x)">Reset (${resetLeft}/${row.maxReset}x)</button>
+              <button type="button" class="btn-shimmer btn-gold btn-void-sm" data-reset-key="${esc(row.entryKey)}" ${resetLeft <= 0 ? "disabled" : ""} title="Reset suara pemilih agar bisa isi ulang (Sisa ${resetLeft}/${row.maxReset}x)">Reset (${resetLeft}/${row.maxReset}x)</button>
             </div>
           </td>
         </tr>
@@ -140,10 +140,10 @@ const AuditLogModule = (() => {
     if (typeof isAdminUnlocked === "undefined" || !isAdminUnlocked || !entryKey) return;
     const voter = appState.voters && appState.voters[entryKey];
     const label = voter ? `${voter.name} (${voter.unit})` : entryKey;
-    if (!confirm(`Reset suara milik "${label}" agar bisa mengisi ulang?`)) return;
+    if (!confirm(`Reset 1 suara milik "${label}" agar bisa mengisi ulang?`)) return;
     if (typeof resetVoterVotesOnServer === "function") {
       const res = await resetVoterVotesOnServer(entryKey);
-      if (res && res.ok) { if (typeof renderAll === "function") renderAll(); render(); alert(`Suara "${label}" berhasil di-reset untuk pengisian ulang.`); }
+      if (res && res.ok) { if (typeof renderAll === "function") renderAll(); render(); alert(`1 suara "${label}" berhasil di-reset untuk pengisian ulang.`); }
       else alert((res && res.error) || "Gagal me-reset suara pemilih.");
     }
   }
