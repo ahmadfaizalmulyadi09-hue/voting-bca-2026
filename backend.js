@@ -5,9 +5,9 @@ const FALLBACK_CANDIDATES = [
 
 const APP_CONFIG = {
   API_ENDPOINT: "/api/vote",
-  STORAGE_KEY_STATE: "bca_2026_retro_state_v8",
-  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v8",
-  STORAGE_KEY_DEV: "bca_2026_device_id_v8",
+  STORAGE_KEY_STATE: "bca_2026_retro_state_v12",
+  STORAGE_KEY_VOTED: "bca_2026_my_voted_id_v12",
+  STORAGE_KEY_DEV: "bca_2026_device_id_v12",
   SESSION_KEY_TAB: "bca_2026_live_sid_v1",
   SESSION_KEY_PIN: "bca_2026_admin_pin_v1"
 };
@@ -15,8 +15,13 @@ const APP_CONFIG = {
 let appState = {
   status: "OPEN",
   voterMode: "VIP_NO_UNIT",
+  viewClosed: false,
+  videosHidden: false,
+  tieRevoteActive: false,
+  tieCandidateIds: [],
   candidates: FALLBACK_CANDIDATES,
   voters: {},
+  resetCounts: {},
   recentLogs: []
 };
 
@@ -75,11 +80,19 @@ function applyServerState(data) {
   if (!data || !data.state) return;
   const rawVoters = data.state.voters;
   const serverCandidates = Array.isArray(data.state.candidates) ? data.state.candidates : [];
+  const hideAll = !isAdminUnlocked && (Boolean(data.state.viewClosed) || Boolean(data.state.videosHidden));
+  const tieIds = Array.isArray(data.state.tieCandidateIds) ? data.state.tieCandidateIds : [];
+
   appState = {
     status: data.state.status === "CLOSED" ? "CLOSED" : "OPEN",
     voterMode: data.state.voterMode === "PARTICIPANT_WITH_UNIT" ? "PARTICIPANT_WITH_UNIT" : "VIP_NO_UNIT",
-    candidates: serverCandidates.length > 0 ? serverCandidates : appState.candidates,
+    viewClosed: Boolean(data.state.viewClosed),
+    videosHidden: Boolean(data.state.videosHidden),
+    tieRevoteActive: Boolean(data.state.tieRevoteActive) && tieIds.length >= 2,
+    tieCandidateIds: tieIds,
+    candidates: hideAll ? [] : (serverCandidates.length > 0 ? serverCandidates : appState.candidates),
     voters: rawVoters && typeof rawVoters === "object" && !Array.isArray(rawVoters) ? rawVoters : {},
+    resetCounts: (data.state.resetCounts && typeof data.state.resetCounts === "object") ? data.state.resetCounts : {},
     recentLogs: Array.isArray(data.state.recentLogs) ? data.state.recentLogs : []
   };
 
@@ -150,6 +163,9 @@ async function adminApiCall(action, payload = {}) {
 
 async function toggleVotingOnServer() { return await adminApiCall("toggle_voting", {}); }
 async function setVoterModeOnServer(voterMode) { return await adminApiCall("set_voter_mode", { voterMode }); }
+async function toggleViewAccessOnServer() { return await adminApiCall("toggle_view_access", {}); }
+async function toggleVideosHiddenOnServer() { return await adminApiCall("toggle_videos_hidden", {}); }
+async function setTieRevoteOnServer(active, candidateIds = []) { return await adminApiCall("set_tie_revote", { active, candidateIds, idA: candidateIds[0] || "", idB: candidateIds[1] || "" }); }
 async function addCandidateOnServer(title, team, url) { return await adminApiCall("add_candidate", { title, team, url }); }
 async function deleteCandidateOnServer(id) { return await adminApiCall("delete_candidate", { id }); }
 
@@ -159,10 +175,16 @@ async function resetVotesOnServer() {
   return res;
 }
 
-async function voidVoteOnServer(targetDevId) {
-  const res = await adminApiCall("void_vote", { devId: targetDevId });
-  if (res.ok && targetDevId === getDeviceId()) { myCloudVote = null; localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED); }
-  return res.ok;
+async function voidVoteOnServer(entryKey) {
+  const res = await adminApiCall("void_vote", { entryKey });
+  if (res.ok && entryKey.startsWith(getDeviceId())) { myCloudVote = null; localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED); }
+  return res;
+}
+
+async function resetVoterVotesOnServer(entryKey) {
+  const res = await adminApiCall("reset_voter_votes", { entryKey });
+  if (res.ok && entryKey.startsWith(getDeviceId())) { myCloudVote = null; localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED); }
+  return res;
 }
 
 async function simulateVoteInBackend() {
@@ -197,7 +219,7 @@ async function submitVoteToBackend(name, unit, candidateId) {
       if (data.votedId) localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, data.votedId);
       isMutationInFlight = false;
       await pullFromCloud();
-      return { ok: false, reason: "ALREADY_VOTED" };
+      return { ok: false, reason: "ALREADY_VOTED", error: data.error };
     }
     return {
       ok: false,
