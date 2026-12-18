@@ -5,6 +5,7 @@ let lastRenderedCandidateSig = "";
 const revealedSecretCards = new Set();
 let qcAdminRevealAll = false;
 const localVipVoteTracker = new Map();
+const COOKIE_NOTICE_STORAGE_KEY = "bca_2026_cookie_notice_v1";
 
 function escapeHtml(str) {
   return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -101,18 +102,110 @@ const QrSvgEngine = (() => {
   return { renderSvg };
 })();
 
-function buildEmbedMedia(rawUrl) {
+function getGoogleDriveId(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  const driveMatch = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)/);
+  return driveMatch && driveMatch[1] ? driveMatch[1] : null;
+}
+
+function getYouTubeId(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return null;
+  if (/^[a-zA-Z0-9_-]{11}$/.test(url)) return url;
+  const patterns = [
+    /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/|youtube-nocookie\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
+    /[?&]v=([a-zA-Z0-9_-]{11})/
+  ];
+  for (const p of patterns) {
+    const m = url.match(p);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
+function getExternalVideoUrl(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  const driveId = getGoogleDriveId(url);
+  if (driveId) return `https://drive.google.com/file/d/${driveId}/view`;
+  const ytId = getYouTubeId(url);
+  if (ytId) return `https://youtu.be/${ytId}`;
+  return url;
+}
+
+function buildEmbedMedia(rawUrl, title = "Video Kandidat") {
   const url = String(rawUrl || "").trim();
   if (!url) return '<div class="video-empty-placeholder">Link video belum diisi panitia</div>';
-  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  if (ytMatch && ytMatch[1]) {
-    return `<iframe src="https://www.youtube.com/embed/${ytMatch[1]}?rel=0&modestbranding=1&playsinline=1" title="Video Kandidat" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>`;
+  const safeTitle = escapeHtml(title);
+
+  const driveId = getGoogleDriveId(url);
+  if (driveId) {
+    return `<iframe src="https://drive.google.com/file/d/${driveId}/preview" title="${safeTitle}" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; fullscreen" loading="lazy" allowfullscreen></iframe>`;
   }
-  const driveMatch = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)/);
-  if (driveMatch && driveMatch[1]) {
-    return `<iframe src="https://drive.google.com/file/d/${driveMatch[1]}/preview" title="Video Google Drive" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+
+  const ytId = getYouTubeId(url);
+  if (ytId) {
+    return `<iframe src="https://www.youtube-nocookie.com/embed/${ytId}?rel=0&playsinline=1" title="${safeTitle}" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" loading="lazy" allowfullscreen></iframe>`;
   }
+
   return `<video src="${escapeHtml(url)}" controls playsinline preload="metadata"></video>`;
+}
+
+function detectDeviceCookieHint() {
+  const ua = navigator.userAgent || "";
+  const isInApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|musical_ly|BytedanceWebview|TikTok|; wv\)/i.test(ua);
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+
+  if (isInApp) {
+    return {
+      shortMsg: "Terdeteksi <strong>browser dalam aplikasi</strong> — klik <strong>↗ Buka Video</strong> atau buka link di Chrome/Safari jika video gagal diputar.",
+      detailHtml: "<strong>Rekomendasi perangkat Anda (Browser Aplikasi):</strong> Ketuk menu titik tiga (⋮) atau ikon kompas lalu pilih <em>Buka di Browser</em>, atau cukup tekan tombol <strong>↗ Buka Video</strong> pada tiap kartu kandidat."
+    };
+  }
+  if (isIos) {
+    return {
+      shortMsg: "Pengguna <strong>iPhone/iPad</strong>: jika video gelap atau minta login, langsung klik tombol <strong>↗ Buka Video</strong> di kartu kandidat.",
+      detailHtml: "<strong>Rekomendasi perangkat Anda (iPhone/iPad):</strong> Browser iOS membatasi cookie lintas situs. Solusi paling praktis tanpa mengubah pengaturan: tekan tombol <strong>↗ Buka Video</strong> pada kartu kandidat."
+    };
+  }
+  if (isAndroid) {
+    return {
+      shortMsg: "Pengguna <strong>Android</strong>: aktifkan <strong>cookie pihak ketiga</strong> di Setelan situs Chrome, atau klik <strong>↗ Buka Video</strong>.",
+      detailHtml: "<strong>Rekomendasi perangkat Anda (Android):</strong> Di Chrome, buka menu <strong>⋮ → Setelan → Setelan situs → Cookie pihak ketiga</strong> lalu izinkan untuk situs ini — atau langsung tekan <strong>↗ Buka Video</strong>."
+    };
+  }
+  return {
+    shortMsg: "Video gelap atau minta login? Klik <strong>ikon mata</strong> di kanan address bar untuk mengaktifkan <strong>third-party cookies</strong>, atau klik <strong>↗ Buka Video</strong>.",
+    detailHtml: "<strong>Rekomendasi perangkat Anda (Laptop/PC):</strong> Klik <strong>ikon mata</strong> di sebelah kanan kolom alamat web, lalu aktifkan saklar <strong>Third-party cookies</strong> hingga berstatus <em>Allowed</em>."
+  };
+}
+
+function openCookieHelpModal() {
+  const modal = document.getElementById("cookie-help-modal");
+  if (modal) modal.style.display = "flex";
+}
+
+function closeCookieHelpModal() {
+  const modal = document.getElementById("cookie-help-modal");
+  if (modal) modal.style.display = "none";
+  try { localStorage.setItem(COOKIE_NOTICE_STORAGE_KEY, "1"); } catch (e) {}
+}
+
+function initCookieHelpNotice() {
+  const hint = detectDeviceCookieHint();
+  const barMsg = document.getElementById("cookie-help-bar-msg");
+  const tipBox = document.getElementById("cookie-device-tip");
+  if (barMsg) barMsg.innerHTML = hint.shortMsg;
+  if (tipBox) tipBox.innerHTML = hint.detailHtml;
+
+  const params = new URLSearchParams(window.location.search);
+  const isAdminParam = params.get("admin") === "1" || params.get("panitia") === "1";
+  let alreadySeen = false;
+  try { alreadySeen = Boolean(localStorage.getItem(COOKIE_NOTICE_STORAGE_KEY)); } catch (e) {}
+
+  if (!alreadySeen && !isAdminParam) {
+    setTimeout(openCookieHelpModal, 350);
+  }
 }
 
 function saveVoterProfile() {
@@ -280,14 +373,16 @@ function renderVotingCardsStructure() {
   grid.innerHTML = visibleList.map((c, idx) => `
     <article class="video-card" id="video-card-${c.id}">
       <div class="video-frame-box">
-        <span class="video-number-tag">KANDIDAT #0${idx + 1}</span>
-        ${c.url ? `<a href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer" class="video-ext-link">↗ Buka Video</a>` : ""}
-        ${buildEmbedMedia(c.url)}
+        <span class="video-number-tag">KANDIDAT #${String(idx + 1).padStart(2, "0")}</span>
+        ${buildEmbedMedia(c.url, c.title)}
       </div>
       <div class="card-body">
-        <div>
-          <h3 class="card-title">${escapeHtml(c.title)}</h3>
-          <div class="card-team">🏢 ${escapeHtml(c.team)}</div>
+        <div class="card-meta-row">
+          <div class="card-meta-text">
+            <h3 class="card-title">${escapeHtml(c.title)}</h3>
+            <div class="card-team">🏢 ${escapeHtml(c.team)}</div>
+          </div>
+          ${c.url ? `<a href="${escapeHtml(getExternalVideoUrl(c.url))}" target="_blank" rel="noopener noreferrer" class="video-ext-link-inline">↗ Buka Video</a>` : ""}
         </div>
         <div>
           <div class="card-footer">
@@ -847,6 +942,7 @@ function fireConfetti() {
 async function bootstrapApp() {
   loadVoterProfile();
   setupSecretAdminTrigger();
+  initCookieHelpNotice();
   try {
     const localRaw = localStorage.getItem(APP_CONFIG.STORAGE_KEY_STATE);
     if (localRaw) {
