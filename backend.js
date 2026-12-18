@@ -1,6 +1,6 @@
 const FALLBACK_CANDIDATES = [
-  { id: "vid_1", title: "1. Neon Nights KCU Serang (80s Remix)", team: "Tim Layanan & CSO", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", votes: 0 },
-  { id: "vid_2", title: "2. Mesin Waktu 1986: Teller Bergoyang", team: "Tim Operasional & Teller", url: "https://www.youtube.com/watch?v=3JZ_D3ELwOQ", votes: 0 }
+  { id: "vid_1", title: "1. Neon Nights KCU Serang (80s Remix)", team: "", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", votes: 0 },
+  { id: "vid_2", title: "2. Mesin Waktu 1986: Teller Bergoyang", team: "", url: "https://www.youtube.com/watch?v=3JZ_D3ELwOQ", votes: 0 }
 ];
 
 const APP_CONFIG = {
@@ -56,16 +56,12 @@ function clearLocalVoteStateForIdentity(nameVal, unitVal, devIdHint) {
   const targetDev = devIdHint || getDeviceId();
   const normName = String(nameVal || "").trim().toLowerCase().replace(/\s+/g, " ");
   const normUnit = String(unitVal || "").trim().toLowerCase().replace(/\s+/g, " ");
-
   if (typeof localVipVoteTracker !== "undefined" && localVipVoteTracker instanceof Map) {
     for (const k of Array.from(localVipVoteTracker.keys())) {
       const parts = k.split("|");
-      if (parts[0] === targetDev || (normName && parts[1] === normName)) {
-        localVipVoteTracker.delete(k);
-      }
+      if (parts[0] === targetDev || (normName && parts[1] === normName)) localVipVoteTracker.delete(k);
     }
   }
-
   if (appState && appState.voters && typeof appState.voters === "object") {
     const nextVoters = {};
     Object.entries(appState.voters).forEach(([k, v]) => {
@@ -73,11 +69,7 @@ function clearLocalVoteStateForIdentity(nameVal, unitVal, devIdHint) {
       const owner = v.devId || k.split("#")[0];
       const vName = String(v.name || "").trim().toLowerCase().replace(/\s+/g, " ");
       const vUnit = String(v.unit || "").trim().toLowerCase().replace(/\s+/g, " ");
-      const matchDev = owner === targetDev;
-      const matchName = normName && vName === normName && (!normUnit || vUnit === normUnit);
-      if (!matchDev && !matchName) {
-        nextVoters[k] = v;
-      }
+      if (owner !== targetDev && !(normName && vName === normName && (!normUnit || vUnit === normUnit))) nextVoters[k] = v;
     });
     appState.voters = nextVoters;
   }
@@ -93,17 +85,12 @@ async function verifyPinOnServer(pin) {
     const rawText = await res.text();
     let data = {};
     try { data = JSON.parse(rawText); } catch (e) {}
-
     if (res.ok && data.ok) {
       sessionAdminPin = pin;
       sessionStorage.setItem(APP_CONFIG.SESSION_KEY_PIN, pin);
       return { ok: true };
     }
-    return {
-      ok: false,
-      reason: res.status === 404 ? "API_NOT_FOUND" : (data.reason || `HTTP_${res.status}`),
-      detail: data.error || rawText.slice(0, 140) || `HTTP ${res.status}`
-    };
+    return { ok: false, reason: res.status === 404 ? "API_NOT_FOUND" : (data.reason || `HTTP_${res.status}`), detail: data.error || rawText.slice(0, 140) };
   } catch (err) {
     return { ok: false, reason: "NETWORK_ERROR", detail: err.message || "Gagal menghubungi /api/vote" };
   }
@@ -130,11 +117,7 @@ function applyServerState(data) {
     recentLogs: Array.isArray(data.state.recentLogs) ? data.state.recentLogs : []
   };
 
-  if (typeof data.myVote !== "undefined") {
-    myCloudVote = data.myVote || null;
-    if (myCloudVote && myCloudVote.candidateId) localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, myCloudVote.candidateId);
-    else localStorage.removeItem(APP_CONFIG.STORAGE_KEY_VOTED);
-  }
+  if (typeof data.myVote !== "undefined") myCloudVote = data.myVote || null;
   if (data.onlineCount) liveOnlineCount = Number(data.onlineCount) || 1;
   localStorage.setItem(APP_CONFIG.STORAGE_KEY_STATE, JSON.stringify({ ...appState, voters: {} }));
 }
@@ -149,25 +132,19 @@ async function pullFromCloud() {
     const rawText = await res.text();
     let data = {};
     try { data = JSON.parse(rawText); } catch (e) {}
-
     if (isMutationInFlight) return false;
-    if (!res.ok) {
-      lastServerError = data.error || data.reason || `HTTP ${res.status}: ${rawText.slice(0, 100)}`;
-      return false;
-    }
+    if (!res.ok) { lastServerError = data.error || data.reason || `HTTP ${res.status}`; return false; }
     if (data && data.ok && data.state) {
       applyServerState(data);
       lastServerError = data.warning || "";
       return !data.warning;
     }
-  } catch (err) {
-    lastServerError = err.message || "Koneksi terputus";
-  }
+  } catch (err) { lastServerError = err.message || "Koneksi terputus"; }
   return false;
 }
 
 async function adminApiCall(action, payload = {}) {
-  if (!sessionAdminPin) return { ok: false, reason: "NO_PIN", error: "Sesi admin terkunci. Silakan login ulang." };
+  if (!sessionAdminPin) return { ok: false, reason: "NO_PIN", error: "Sesi admin terkunci." };
   isMutationInFlight = true;
   try {
     const res = await fetch(APP_CONFIG.API_ENDPOINT, {
@@ -178,21 +155,18 @@ async function adminApiCall(action, payload = {}) {
     const rawText = await res.text();
     let data = {};
     try { data = JSON.parse(rawText); } catch (e) {}
-
     if (res.ok && data && data.ok) {
       lastServerError = "";
       applyServerState(data);
       return { ok: true, data };
     }
-    const errMsg = (data && (data.error || data.reason)) || `HTTP ${res.status}: ${rawText.slice(0, 140)}`;
+    const errMsg = (data && (data.error || data.reason)) || `HTTP ${res.status}`;
     lastServerError = errMsg;
     return { ok: false, reason: (data && data.reason) || `HTTP_${res.status}`, error: errMsg };
   } catch (err) {
     lastServerError = err.message || "Network Error";
     return { ok: false, reason: "NETWORK_ERROR", error: lastServerError };
-  } finally {
-    isMutationInFlight = false;
-  }
+  } finally { isMutationInFlight = false; }
 }
 
 async function toggleVotingOnServer() { return await adminApiCall("toggle_voting", {}); }
@@ -201,51 +175,29 @@ async function toggleViewAccessOnServer() { return await adminApiCall("toggle_vi
 async function toggleVideosHiddenOnServer() { return await adminApiCall("toggle_videos_hidden", {}); }
 async function setTieRevoteOnServer(active, candidateIds = []) { return await adminApiCall("set_tie_revote", { active, candidateIds, idA: candidateIds[0] || "", idB: candidateIds[1] || "" }); }
 async function addCandidateOnServer(title, team, url) { return await adminApiCall("add_candidate", { title, team, url }); }
+async function editCandidateOnServer(id, title, team, url) { return await adminApiCall("edit_candidate", { id, title, team, url }); }
 async function deleteCandidateOnServer(id) { return await adminApiCall("delete_candidate", { id }); }
-
-async function resetVotesOnServer() {
-  const res = await adminApiCall("reset_votes", {});
-  if (res.ok) {
-    clearLocalVoteStateForIdentity("", "", "");
-  }
-  return res;
-}
-
+async function resetVotesOnServer() { const res = await adminApiCall("reset_votes", {}); if (res.ok) clearLocalVoteStateForIdentity("", "", ""); return res; }
 async function voidVoteOnServer(entryKey) {
   const targetVoter = (appState && appState.voters && appState.voters[entryKey]) || null;
   const res = await adminApiCall("void_vote", { entryKey });
-  if (res.ok) {
-    if (targetVoter) {
-      clearLocalVoteStateForIdentity(targetVoter.name, targetVoter.unit, targetVoter.devId);
-    } else if (entryKey.startsWith(getDeviceId())) {
-      clearLocalVoteStateForIdentity("", "", getDeviceId());
-    }
-  }
+  if (res.ok && targetVoter) clearLocalVoteStateForIdentity(targetVoter.name, targetVoter.unit, targetVoter.devId);
   return res;
 }
-
 async function resetVoterVotesOnServer(entryKey) {
   const targetVoter = (appState && appState.voters && appState.voters[entryKey]) || null;
   const res = await adminApiCall("reset_voter_votes", { entryKey });
-  if (res.ok) {
-    if (targetVoter) {
-      clearLocalVoteStateForIdentity(targetVoter.name, targetVoter.unit, targetVoter.devId);
-    } else if (entryKey.startsWith(getDeviceId())) {
-      clearLocalVoteStateForIdentity("", "", getDeviceId());
-    }
-  }
+  if (res.ok && targetVoter) clearLocalVoteStateForIdentity(targetVoter.name, targetVoter.unit, targetVoter.devId);
   return res;
 }
-
 async function simulateVoteInBackend() {
   const res = await adminApiCall("simulate_vote", {});
   if (res.ok && res.data) {
     if (appState.recentLogs && appState.recentLogs[0]) lastSeenLogId = appState.recentLogs[0].id;
-    return { ok: true, logMsg: res.data.logMsg || "Simulasi suara berhasil dicatat!" };
+    return { ok: true, logMsg: res.data.logMsg || "Simulasi suara berhasil!" };
   }
   return { ok: false, error: res.error || "Gagal simulasi vote" };
 }
-
 async function submitVoteToBackend(name, unit, candidateId) {
   const devId = getDeviceId();
   isMutationInFlight = true;
@@ -258,7 +210,6 @@ async function submitVoteToBackend(name, unit, candidateId) {
     const rawText = await res.text();
     let data = {};
     try { data = JSON.parse(rawText); } catch (e) {}
-
     if (res.ok && data && data.ok) {
       lastServerError = "";
       applyServerState(data);
@@ -266,19 +217,12 @@ async function submitVoteToBackend(name, unit, candidateId) {
       return { ok: true, logMsg: data.logMsg };
     }
     if (data && data.reason === "ALREADY_VOTED") {
-      if (data.votedId) localStorage.setItem(APP_CONFIG.STORAGE_KEY_VOTED, data.votedId);
       isMutationInFlight = false;
       await pullFromCloud();
       return { ok: false, reason: "ALREADY_VOTED", error: data.error };
     }
-    return {
-      ok: false,
-      reason: (data && data.reason) || `HTTP_${res.status}`,
-      error: (data && (data.error || data.reason)) || `HTTP ${res.status}: ${rawText.slice(0, 140)}`
-    };
+    return { ok: false, reason: (data && data.reason) || `HTTP_${res.status}`, error: (data && (data.error || data.reason)) || `HTTP ${res.status}` };
   } catch (err) {
     return { ok: false, reason: "NETWORK_ERROR", error: err.message || "Koneksi terputus" };
-  } finally {
-    isMutationInFlight = false;
-  }
+  } finally { isMutationInFlight = false; }
 }
