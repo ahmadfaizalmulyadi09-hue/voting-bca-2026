@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>BCA Serang Year-End Celebration 2026 — Live Video Voting (80s Retro Edition)</title>
-  <link rel="stylesheet" href="style.css?v=13" />
+  <link rel="stylesheet" href="style.css?v=15" />
 </head>
 <body>
   <div class="retro-bg"></div>
@@ -92,6 +92,14 @@
           <input type="text" id="voter-unit" class="retro-input" placeholder="Contoh: CSO / Teller / Kredit" oninput="saveVoterProfile()" />
         </div>
         <div class="vote-status-badge locked" id="voter-status-badge">⚠️ Isi Nama Terlebih Dahulu</div>
+      </div>
+
+      <div class="cookie-help-bar" id="cookie-help-bar">
+        <div class="cookie-help-bar-text">
+          <span>🍪</span>
+          <span id="cookie-help-bar-msg">Video layar hitam / minta login? Aktifkan <strong>third-party cookies</strong> atau klik <strong>↗ Buka Video</strong>.</span>
+        </div>
+        <button type="button" class="btn-shimmer btn-cyan btn-cookie-sm" onclick="openCookieHelpModal()">Panduan Cookie</button>
       </div>
 
       <div class="video-grid" id="video-grid"></div>
@@ -224,7 +232,7 @@
             </div>
             <div class="field-group">
               <label for="new-vid-url">Link Video (Wajib)</label>
-              <input type="text" id="new-vid-url" class="retro-input" placeholder="https://youtu.be/... (wajib)" required />
+              <input type="text" id="new-vid-url" class="retro-input" placeholder="https://drive.google.com/file/d/... (wajib)" required />
             </div>
             <button type="button" class="btn-shimmer btn-gold" onclick="handleAddCandidate()">+ Tambah Video</button>
           </div>
@@ -283,6 +291,31 @@
 
   <div class="live-toast-stack" id="live-toast-stack"></div>
 
+  <div class="modal-backdrop" id="cookie-help-modal" onclick="if(event.target===this) closeCookieHelpModal()">
+    <div class="modal-panel cookie-modal-panel">
+      <div class="retro-tag modal-tag">Info Pemutaran Video</div>
+      <h3 class="modal-heading">Agar Video Google Drive Lancar</h3>
+      <p class="modal-subtext">Jika video tidak muncul, gelap, atau meminta login, aktifkan <strong>third-party cookies</strong> di browser atau langsung klik tombol <strong>↗ Buka Video</strong>.</p>
+      <div class="cookie-device-tip" id="cookie-device-tip"></div>
+      <div class="cookie-guide-list">
+        <div class="cookie-guide-item">
+          <strong>💻 Chrome / Edge (Laptop / PC)</strong>
+          <p>Klik <strong>ikon mata</strong> di kanan kolom alamat web (<code>voting-bca-2026.vercel.app</code>), lalu aktifkan saklar <strong>Third-party cookies</strong>.</p>
+        </div>
+        <div class="cookie-guide-item">
+          <strong>📱 Android (Chrome)</strong>
+          <p>Buka menu titik tiga (⋮) → <strong>Setelan</strong> → <strong>Setelan situs</strong> → <strong>Cookie pihak ketiga</strong>, lalu izinkan untuk situs ini.</p>
+        </div>
+        <div class="cookie-guide-item">
+          <strong>🍏 iPhone / iPad &amp; Browser WhatsApp</strong>
+          <p>Biasanya membatasi cookie lintas situs. Solusi tercepat: klik <strong>↗ Buka Video</strong> di kartu kandidat agar langsung terbuka di Google Drive.</p>
+        </div>
+      </div>
+      <p class="cookie-modal-note">Catatan: Browser tidak mengizinkan website mengaktifkan cookie secara otomatis demi keamanan perangkat Anda.</p>
+      <button type="button" class="btn-shimmer btn-primary full-width" onclick="closeCookieHelpModal()">Mengerti, Lanjut Lihat Video</button>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="qr-modal" onclick="if(event.target===this) closeQrModal()">
     <div class="modal-panel">
       <div class="retro-tag modal-tag">Scan Untuk Vote</div>
@@ -299,7 +332,7 @@
   </div>
 
   <script src="backend.js?v=13"></script>
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=15"></script>
   <script src="audit.js?v=13"></script>
 </body>
 </html>
