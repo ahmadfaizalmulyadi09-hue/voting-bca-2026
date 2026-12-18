@@ -5,7 +5,11 @@ let lastRenderedCandidateSig = "";
 const revealedSecretCards = new Set();
 let qcAdminRevealAll = false;
 const localVipVoteTracker = new Map();
-const COOKIE_NOTICE_STORAGE_KEY = "bca_2026_cookie_notice_v1";
+let activeRevealTimer = null;
+let openVoteTimer = null;
+let bestRevealTimer = null;
+let lastKnownVotingStatus = null;
+let isOpeningVoteOnServer = false;
 
 function escapeHtml(str) {
   return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -188,7 +192,6 @@ function openCookieHelpModal() {
 function closeCookieHelpModal() {
   const modal = document.getElementById("cookie-help-modal");
   if (modal) modal.style.display = "none";
-  try { localStorage.setItem(COOKIE_NOTICE_STORAGE_KEY, "1"); } catch (e) {}
 }
 
 function initCookieHelpNotice() {
@@ -197,15 +200,7 @@ function initCookieHelpNotice() {
   const tipBox = document.getElementById("cookie-device-tip");
   if (barMsg) barMsg.innerHTML = hint.shortMsg;
   if (tipBox) tipBox.innerHTML = hint.detailHtml;
-
-  const params = new URLSearchParams(window.location.search);
-  const isAdminParam = params.get("admin") === "1" || params.get("panitia") === "1";
-  let alreadySeen = false;
-  try { alreadySeen = Boolean(localStorage.getItem(COOKIE_NOTICE_STORAGE_KEY)); } catch (e) {}
-
-  if (!alreadySeen && !isAdminParam) {
-    setTimeout(openCookieHelpModal, 350);
-  }
+  setTimeout(openCookieHelpModal, 350);
 }
 
 function saveVoterProfile() {
@@ -517,8 +512,12 @@ async function castVote(candidateId) {
 }
 
 function renderQuickCount() {
+  const openVoteBtn = document.getElementById("btn-open-vote-countdown");
+  if (openVoteBtn) openVoteBtn.style.display = isAdminUnlocked ? "inline-flex" : "none";
   const revealBtn = document.getElementById("btn-reveal-winner");
   if (revealBtn) revealBtn.style.display = isAdminUnlocked ? "inline-flex" : "none";
+  const revealBestBtn = document.getElementById("btn-reveal-best");
+  if (revealBestBtn) revealBestBtn.style.display = isAdminUnlocked ? "inline-flex" : "none";
 
   const canSeeCounts = Boolean(isAdminUnlocked && qcAdminRevealAll);
   const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
@@ -584,20 +583,150 @@ function openQrModal() {
 function closeQrModal() { document.getElementById("qr-modal").style.display = "none"; }
 function toggleFullscreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen().catch(() => {}); }
 
+function clearAllRevealTimers() {
+  if (activeRevealTimer) { clearInterval(activeRevealTimer); activeRevealTimer = null; }
+  if (openVoteTimer) { clearInterval(openVoteTimer); openVoteTimer = null; }
+  if (bestRevealTimer) { clearInterval(bestRevealTimer); bestRevealTimer = null; }
+}
+
+function closeRevealModal() {
+  clearAllRevealTimers();
+  const modal = document.getElementById("reveal-modal");
+  if (modal) modal.style.display = "none";
+}
+
+function closeVoteOpenModal(goToVoteView) {
+  closeRevealModal();
+  if (goToVoteView) switchView("vote");
+}
+
+function retriggerCountdownPop(el) {
+  if (!el) return;
+  el.classList.remove("vote-open-pop");
+  void el.offsetWidth;
+  el.classList.add("vote-open-pop");
+}
+
+function renderVoteOpenCelebration(stage, isParticipant) {
+  const isVipMode = appState.voterMode !== "PARTICIPANT_WITH_UNIT";
+  const sessionLabel = isVipMode ? "👔 Sesi Voting (VIP)" : "👥 Sesi Partisipan / Karyawan";
+  fireConfetti();
+  stage.innerHTML = `
+    <div class="retro-tag modal-tag">Year-End Celebration 2026</div>
+    <div class="vote-open-card">
+      <div class="vote-open-icon">🚀</div>
+      <h2 class="vote-open-title">VOTING RESMI DIBUKA!</h2>
+      <p class="vote-open-sub">Silakan berikan pilihan video kreatif terbaik Anda sekarang.</p>
+      <div class="vote-open-session-pill">${sessionLabel}</div>
+    </div>
+    <button type="button" class="btn-shimmer btn-primary full-width" onclick="closeVoteOpenModal(${isParticipant ? "true" : "false"})">
+      ${isParticipant ? "🗳️ Mulai Vote Sekarang" : "Tutup Layar Pembukaan"}
+    </button>
+  `;
+}
+
+function startVotingOpenCountdown() {
+  if (!isAdminUnlocked) return;
+  clearAllRevealTimers();
+
+  const modal = document.getElementById("reveal-modal");
+  const stage = document.getElementById("reveal-stage");
+  const shouldOpenServer = appState.status === "CLOSED";
+  const isVipMode = appState.voterMode !== "PARTICIPANT_WITH_UNIT";
+  const sessionText = isVipMode ? "Sesi Voting (VIP)" : "Sesi Partisipan / Karyawan";
+
+  modal.style.display = "flex";
+  let count = 5;
+  stage.innerHTML = `
+    <div class="retro-tag modal-tag">Opening Voting Session</div>
+    <h3 class="modal-heading">Mempersiapkan ${sessionText}...</h3>
+    <div class="countdown-big vote-open-pop" id="cd-num-open">${count}</div>
+  `;
+
+  openVoteTimer = setInterval(async () => {
+    count--;
+    const cdEl = document.getElementById("cd-num-open");
+    if (count > 0) {
+      if (cdEl) {
+        cdEl.innerText = count;
+        retriggerCountdownPop(cdEl);
+      }
+      return;
+    }
+
+    clearInterval(openVoteTimer);
+    openVoteTimer = null;
+
+    if (shouldOpenServer) {
+      isOpeningVoteOnServer = true;
+      const res = await toggleVotingOnServer();
+      isOpeningVoteOnServer = false;
+      if (!res.ok) {
+        modal.style.display = "none";
+        showAdminError(res.error || res.reason);
+        return;
+      }
+      lastKnownVotingStatus = appState.status;
+      renderAll();
+      spawnLiveToast("🟢 Sesi Voting RESMI DIBUKA!");
+    }
+
+    renderVoteOpenCelebration(stage, false);
+  }, 950);
+}
+
+function showParticipantVoteOpenAnimation() {
+  clearAllRevealTimers();
+  const modal = document.getElementById("reveal-modal");
+  const stage = document.getElementById("reveal-stage");
+  if (!modal || !stage) return;
+
+  modal.style.display = "flex";
+  let count = 3;
+  stage.innerHTML = `
+    <div class="retro-tag modal-tag">Sesi Dimulai</div>
+    <h3 class="modal-heading">Voting Dibuka Dalam...</h3>
+    <div class="countdown-big vote-open-pop" id="cd-num-open">${count}</div>
+  `;
+
+  openVoteTimer = setInterval(() => {
+    count--;
+    const cdEl = document.getElementById("cd-num-open");
+    if (count > 0) {
+      if (cdEl) {
+        cdEl.innerText = count;
+        retriggerCountdownPop(cdEl);
+      }
+    } else {
+      clearInterval(openVoteTimer);
+      openVoteTimer = null;
+      renderVoteOpenCelebration(stage, true);
+    }
+  }, 750);
+}
+
 function startWinnerReveal() {
   if (!isAdminUnlocked) return;
   const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
   const totalVotes = candidates.reduce((acc, item) => acc + (Number(item.votes) || 0), 0);
   if (totalVotes <= 0) { alert("Belum ada suara yang masuk (Total: 0 Suara)!"); return; }
+  clearAllRevealTimers();
+
   const modal = document.getElementById("reveal-modal"), stage = document.getElementById("reveal-stage");
   modal.style.display = "flex";
   let count = 5;
-  stage.innerHTML = `<div class="retro-tag modal-tag">Grand Finale Reveal</div><h3 class="modal-heading">Menghitung Hasil Akhir...</h3><div class="countdown-big" id="cd-num">${count}</div>`;
-  const timer = setInterval(() => {
+  stage.innerHTML = `<div class="retro-tag modal-tag">Grand Finale Reveal</div><h3 class="modal-heading">Menghitung Hasil Akhir...</h3><div class="countdown-big vote-open-pop" id="cd-num">${count}</div>`;
+  activeRevealTimer = setInterval(() => {
     count--;
-    if (count > 0) document.getElementById("cd-num").innerText = count;
-    else {
-      clearInterval(timer);
+    if (count > 0) {
+      const cdEl = document.getElementById("cd-num");
+      if (cdEl) {
+        cdEl.innerText = count;
+        retriggerCountdownPop(cdEl);
+      }
+    } else {
+      clearInterval(activeRevealTimer);
+      activeRevealTimer = null;
       fireConfetti();
       const sorted = [...candidates].sort((a, b) => (Number(b.votes) || 0) - (Number(a.votes) || 0));
       const top3 = sorted.slice(0, 3);
@@ -608,13 +737,61 @@ function startWinnerReveal() {
       stage.innerHTML = `
         <div class="retro-tag modal-tag">BCA Serang Year-End Awards 2026</div>
         <h2 style="font-size:24px;font-weight:900;color:var(--bca-gold);margin-bottom:8px;">🏆 PEMENANG JUARA 1, 2 &amp; 3!</h2>
-        ${hasDraw ? `<div style="font-size:12px;color:#fde68a;background:rgba(245,184,65,0.14);border:1px solid rgba(245,184,65,0.35);padding:8px 12px;border-radius:10px;margin-bottom:14px;">⚖️ Terdeteksi perolehan draw — suara terendah otomatis di posisi Juara 3 (${escapeHtml(lowestInTop3 ? lowestInTop3.title : "-")}), sedangkan kandidat draw diputuskan lewat vote ulang.</div>` : ""}
+        ${hasDraw ? `<div class="best-tie-alert">⚖️ Terdeteksi perolehan draw — suara terendah otomatis di posisi Juara 3 (${escapeHtml(lowestInTop3 ? lowestInTop3.title : "-")}), sedangkan kandidat draw diputuskan lewat vote ulang.</div>` : ""}
         <div class="podium-list">${top3.map((w, i) => {
           const isLowest = lowestInTop3 && w.id === lowestInTop3.id && top3.length === 3;
           const rankNote = isLowest && hasDraw ? "🥉 JUARA 3 (Suara Terendah — Sudah Terpetakan)" : labels[i];
           return `<div class="podium-item ${i === 0 ? "champion" : ""}"><div style="flex:1;"><div style="font-size:11px;font-weight:900;color:var(--neon-cyan);">${rankNote}</div><div style="font-size:15px;font-weight:800;color:#fff;">${escapeHtml(w.title)}</div><div style="font-size:12px;color:#94a3b8;">${escapeHtml(w.team)}</div></div><div style="font-size:18px;font-weight:900;color:var(--bca-gold);">${w.votes || 0} Suara</div></div>`;
         }).join("")}</div>
-        <button type="button" class="btn-shimmer btn-primary full-width" onclick="document.getElementById('reveal-modal').style.display='none'">Tutup Panggung Pemenang</button>
+        <button type="button" class="btn-shimmer btn-primary full-width" onclick="closeRevealModal()">Tutup Panggung Pemenang</button>
+      `;
+    }
+  }, 950);
+}
+
+function startBestVideoReveal() {
+  if (!isAdminUnlocked) return;
+  const candidates = Array.isArray(appState.candidates) ? appState.candidates : [];
+  const totalVotes = candidates.reduce((acc, item) => acc + (Number(item.votes) || 0), 0);
+  if (totalVotes <= 0) { alert("Belum ada suara yang masuk (Total: 0 Suara)!"); return; }
+  clearAllRevealTimers();
+
+  const modal = document.getElementById("reveal-modal"), stage = document.getElementById("reveal-stage");
+  modal.style.display = "flex";
+  let count = 5;
+  stage.innerHTML = `<div class="retro-tag modal-tag">Best Video Award 2026</div><h3 class="modal-heading">Menentukan 1 Best Video...</h3><div class="countdown-big vote-open-pop" id="cd-num-best">${count}</div>`;
+
+  bestRevealTimer = setInterval(() => {
+    count--;
+    const cdEl = document.getElementById("cd-num-best");
+    if (count > 0) {
+      if (cdEl) {
+        cdEl.innerText = count;
+        retriggerCountdownPop(cdEl);
+      }
+    } else {
+      clearInterval(bestRevealTimer);
+      bestRevealTimer = null;
+      fireConfetti();
+      const sorted = [...candidates].sort((a, b) => (Number(b.votes) || 0) - (Number(a.votes) || 0));
+      const best = sorted[0];
+      const topScore = Number(best.votes) || 0;
+      const pct = totalVotes > 0 ? Math.round((topScore / totalVotes) * 100) : 0;
+      const tiedTop = sorted.filter(c => (Number(c.votes) || 0) === topScore);
+      const isTopTied = tiedTop.length >= 2;
+      const tiedNames = tiedTop.map(c => escapeHtml(c.title)).join(", ");
+
+      stage.innerHTML = `
+        <div class="retro-tag modal-tag">BCA Serang Year-End Awards 2026</div>
+        <h2 style="font-size:24px;font-weight:900;color:var(--bca-gold);margin-bottom:10px;">👑 BEST VIDEO 2026!</h2>
+        ${isTopTied ? `<div class="best-tie-alert">⚖️ Terdeteksi draw di posisi #1 (${tiedTop.length} video sama-sama ${topScore} suara: ${tiedNames}). Lakukan Vote Ulang Draw di menu Admin untuk menentukan 1 pemenang tunggal.</div>` : ""}
+        <div class="best-video-spotlight">
+          <div class="best-crown-badge">${isTopTied ? "🏆 PERINGKAT TERATAS (MASIH DRAW)" : "🏆 PEMENANG BEST VIDEO"}</div>
+          <div class="best-video-title">${escapeHtml(best.title)}</div>
+          <div class="best-video-team">🏢 ${escapeHtml(best.team)}</div>
+          <div class="best-video-score">${topScore} Suara <span>(${pct}%)</span></div>
+        </div>
+        <button type="button" class="btn-shimmer btn-primary full-width" onclick="closeRevealModal()">Tutup Panggung Pemenang</button>
       `;
     }
   }, 950);
@@ -714,13 +891,18 @@ function renderAdminAccessControls() {
 
 async function handleToggleVoting() {
   if (!isAdminUnlocked) return;
+  if (appState.status === "CLOSED") {
+    startVotingOpenCountdown();
+    return;
+  }
   const rockerBtn = document.getElementById("btn-toggle-voting-main");
   if (rockerBtn) rockerBtn.disabled = true;
   const res = await toggleVotingOnServer();
   if (rockerBtn) rockerBtn.disabled = false;
   if (res.ok) {
+    lastKnownVotingStatus = appState.status;
     renderAll();
-    spawnLiveToast(appState.status === "CLOSED" ? "🔒 Saklar Voting: DITUTUP." : "🟢 Saklar Voting: DIBUKA kembali.");
+    spawnLiveToast("🔒 Saklar Voting: DITUTUP.");
   } else {
     showAdminError(res.error || res.reason);
   }
@@ -796,8 +978,12 @@ function activateUnlockedAdminUi() {
   if (navAdmin) navAdmin.style.display = "inline-block";
   document.getElementById("admin-login-box").style.display = "none";
   document.getElementById("admin-dashboard").style.display = "block";
+  const openVoteBtn = document.getElementById("btn-open-vote-countdown");
+  if (openVoteBtn) openVoteBtn.style.display = "inline-flex";
   document.getElementById("btn-sim-vote").style.display = "inline-flex";
   document.getElementById("btn-reveal-winner").style.display = "inline-flex";
+  const bestBtn = document.getElementById("btn-reveal-best");
+  if (bestBtn) bestBtn.style.display = "inline-flex";
 }
 
 async function verifyAdminPin() {
@@ -818,6 +1004,7 @@ async function verifyAdminPin() {
     document.getElementById("admin-pin-input").value = "";
     activateUnlockedAdminUi();
     const ok = await pullFromCloud();
+    lastKnownVotingStatus = ok ? appState.status : lastKnownVotingStatus;
     updateSyncLabels(ok);
     renderAll();
   } else {
@@ -830,6 +1017,7 @@ async function verifyAdminPin() {
 }
 
 function lockAdminSession() {
+  clearAllRevealTimers();
   isAdminUnlocked = false;
   qcAdminRevealAll = false;
   revealedSecretCards.clear();
@@ -839,14 +1027,19 @@ function lockAdminSession() {
   appState.voters = {};
   document.getElementById("admin-dashboard").style.display = "none";
   document.getElementById("admin-login-box").style.display = "block";
+  const openVoteBtn = document.getElementById("btn-open-vote-countdown");
+  if (openVoteBtn) openVoteBtn.style.display = "none";
   document.getElementById("btn-sim-vote").style.display = "none";
   document.getElementById("btn-reveal-winner").style.display = "none";
+  const bestBtn = document.getElementById("btn-reveal-best");
+  if (bestBtn) bestBtn.style.display = "none";
   document.getElementById("nav-admin").style.display = "none";
   switchView("vote");
 }
 
 async function handleConnectFirebase() {
   const ok = await pullFromCloud();
+  if (ok) lastKnownVotingStatus = appState.status;
   updateSyncLabels(ok);
   renderAll();
   alert(ok ? "Sinkronisasi server & database Supabase berhasil!" : `Gagal terhubung ke database:\n${lastServerError || "Periksa SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY di Vercel."}`);
@@ -959,6 +1152,7 @@ async function bootstrapApp() {
 
   renderAll();
   const connected = await pullFromCloud();
+  lastKnownVotingStatus = connected ? appState.status : null;
   updateSyncLabels(connected);
   renderAll();
 
@@ -966,6 +1160,15 @@ async function bootstrapApp() {
     const updated = await pullFromCloud();
     updateSyncLabels(updated);
     if (updated) {
+      const prevStatus = lastKnownVotingStatus;
+      const nextStatus = appState.status;
+      if (prevStatus === "CLOSED" && nextStatus === "OPEN") {
+        if (!isOpeningVoteOnServer && !openVoteTimer && !bestRevealTimer && !activeRevealTimer) {
+          showParticipantVoteOpenAnimation();
+        }
+      }
+      lastKnownVotingStatus = nextStatus;
+
       checkNewLiveToast();
       renderVotingCardsStructure();
       syncVotingCardsState();
