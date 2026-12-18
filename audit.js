@@ -2,7 +2,6 @@ const AuditLogModule = (() => {
   let lastCandidateSignature = "";
   const esc = str => String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const formatTime = ts => Number(ts) ? new Date(Number(ts)).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "-";
-  const isSuspectName = name => { const c = String(name || "").trim(); return c.length < 3 || !/[aiueoAIUEO]/.test(c) || /(.)\1{3,}/.test(c); };
 
   function getCandidateMetaMap() {
     const map = {}, colors = ["badge-cyan", "badge-gold", "badge-green"];
@@ -42,18 +41,8 @@ const AuditLogModule = (() => {
       const idKey = String(name).trim().toLowerCase().replace(/\s+/g, " ") + "|" + String(unit).trim().toLowerCase().replace(/\s+/g, " ");
       const usedReset = Number(resetCounts[idKey]) || 0;
       return {
-        entryKey,
-        devId: (info && info.devId) || entryKey.split("#")[0],
-        name,
-        unit,
-        role,
-        isVip,
-        usedReset,
-        maxReset,
-        candidateId: (info && info.candidateId) || "",
-        deviceInfo: (info && info.deviceInfo) || "-",
-        ip: (info && info.ip) || "-",
-        ts: Number(info && info.ts) || 0
+        entryKey, devId: (info && info.devId) || entryKey.split("#")[0], name, unit, role, isVip, usedReset, maxReset,
+        candidateId: (info && info.candidateId) || "", deviceInfo: (info && info.deviceInfo) || "-", ip: (info && info.ip) || "-", ts: Number(info && info.ts) || 0
       };
     }).sort((a, b) => b.ts - a.ts);
 
@@ -61,10 +50,8 @@ const AuditLogModule = (() => {
     if (legacyBanner) {
       if (totalCandidateVotes > entries.length) {
         legacyBanner.style.display = "block";
-        legacyBanner.innerHTML = `ℹ️ Terdapat <strong>${totalCandidateVotes - entries.length} suara uji coba lama</strong> sebelum pencatatan Audit Log aktif. Klik <strong>Reset Semua Suara ke 0</strong> untuk membersihkan angka lama, atau klik <strong>⚡ Tes Simulasi</strong>.`;
-      } else {
-        legacyBanner.style.display = "none";
-      }
+        legacyBanner.innerHTML = `ℹ️ Terdapat <strong>${totalCandidateVotes - entries.length} suara uji coba lama</strong> sebelum pencatatan Audit Log aktif.`;
+      } else legacyBanner.style.display = "none";
     }
 
     const selectedCand = filterSelect.value || "ALL";
@@ -77,21 +64,20 @@ const AuditLogModule = (() => {
 
     if (countBadge) countBadge.innerText = `Menampilkan ${filtered.length} dari ${entries.length} Suara`;
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="9" class="audit-empty-cell">${entries.length === 0 ? "Belum ada data suara masuk. Klik '⚡ Tes Simulasi' atau lakukan voting dari Bilik Voting." : "Tidak ada data pemilih yang cocok."}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="audit-empty-cell">${entries.length === 0 ? "Belum ada data suara masuk." : "Tidak ada data pemilih yang cocok."}</td></tr>`;
       return;
     }
 
     tbody.innerHTML = filtered.map((row, idx) => {
       const meta = candMap[row.candidateId] || { label: row.candidateId || "Video Terhapus", colorClass: "badge-gold" };
       const shortDev = row.devId.length > 12 ? row.devId.slice(0, 12) : row.devId;
-      const suspect = isSuspectName(row.name);
       const unitCell = row.isVip ? `<span class="audit-vip-pill">👑 ${esc(row.unit)}</span>` : esc(row.unit);
       const resetLeft = Math.max(0, row.maxReset - row.usedReset);
       return `
-        <tr class="${suspect ? "audit-row-suspect" : ""}">
+        <tr>
           <td>${idx + 1}</td>
           <td>${esc(formatTime(row.ts))}</td>
-          <td><strong style="color:#fff;">${esc(row.name)}</strong> ${suspect ? `<span class="audit-suspect-tag">Terindikasi Asal</span>` : ""}</td>
+          <td><strong style="color:#fff;">${esc(row.name)}</strong></td>
           <td>${unitCell}</td>
           <td><span class="audit-choice-badge ${meta.colorClass}">${esc(meta.label)}</span></td>
           <td><span class="audit-dev-code">${esc(row.deviceInfo)}</span></td>
@@ -99,20 +85,16 @@ const AuditLogModule = (() => {
           <td><span class="audit-dev-code">${esc(row.ip)}</span></td>
           <td>
             <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn-shimmer btn-pink btn-void-sm" data-void-key="${esc(row.entryKey)}">Anulir</button>
-              <button type="button" class="btn-shimmer btn-gold btn-void-sm" data-reset-key="${esc(row.entryKey)}" ${resetLeft <= 0 ? "disabled" : ""} title="Reset 1 suara pemilih agar bisa isi ulang (Sisa ${resetLeft}/${row.maxReset}x)">Reset (${resetLeft}/${row.maxReset}x)</button>
+              <button type="button" class="btn-shimmer btn-red btn-void-sm" data-void-key="${esc(row.entryKey)}">Anulir</button>
+              <button type="button" class="btn-shimmer btn-gold btn-void-sm" data-reset-key="${esc(row.entryKey)}" ${resetLeft <= 0 ? "disabled" : ""}>Reset (${resetLeft}/${row.maxReset}x)</button>
             </div>
           </td>
         </tr>
       `;
     }).join("");
 
-    tbody.querySelectorAll("[data-void-key]").forEach(btn => {
-      btn.addEventListener("click", () => handleVoid(btn.getAttribute("data-void-key")));
-    });
-    tbody.querySelectorAll("[data-reset-key]").forEach(btn => {
-      btn.addEventListener("click", () => handleResetVoter(btn.getAttribute("data-reset-key")));
-    });
+    tbody.querySelectorAll("[data-void-key]").forEach(btn => btn.addEventListener("click", () => handleVoid(btn.getAttribute("data-void-key"))));
+    tbody.querySelectorAll("[data-reset-key]").forEach(btn => btn.addEventListener("click", () => handleResetVoter(btn.getAttribute("data-reset-key"))));
   }
 
   async function syncNow() {
@@ -129,51 +111,44 @@ const AuditLogModule = (() => {
     const voter = appState.voters && appState.voters[entryKey];
     const label = voter ? `${voter.name} (${voter.unit})` : entryKey;
     if (!confirm(`Anulir suara milik "${label}"?`)) return;
-    if (typeof voidVoteOnServer === "function") {
-      const res = await voidVoteOnServer(entryKey);
-      if (res && res.ok) {
-        if (typeof renderAll === "function") renderAll();
-        render();
-        alert(`Suara "${label}" dianulir. Tombol vote langsung aktif kembali tanpa perlu refresh.`);
-      } else {
-        alert((res && res.error) || "Gagal menganulir suara di server.");
-      }
-    }
+    const res = await voidVoteOnServer(entryKey);
+    if (res && res.ok) { renderAll(); render(); alert(`Suara "${label}" dianulir.`); }
+    else alert((res && res.error) || "Gagal menganulir suara.");
   }
 
   async function handleResetVoter(entryKey) {
     if (typeof isAdminUnlocked === "undefined" || !isAdminUnlocked || !entryKey) return;
     const voter = appState.voters && appState.voters[entryKey];
     const label = voter ? `${voter.name} (${voter.unit})` : entryKey;
-    if (!confirm(`Reset 1 suara milik "${label}" agar bisa mengisi ulang?`)) return;
-    if (typeof resetVoterVotesOnServer === "function") {
-      const res = await resetVoterVotesOnServer(entryKey);
-      if (res && res.ok) {
-        if (typeof renderAll === "function") renderAll();
-        render();
-        alert(`1 suara "${label}" di-reset. Pemilih langsung bisa vote ulang tanpa refresh.`);
-      } else {
-        alert((res && res.error) || "Gagal me-reset suara pemilih.");
-      }
-    }
+    if (!confirm(`Reset 1 suara milik "${label}"?`)) return;
+    const res = await resetVoterVotesOnServer(entryKey);
+    if (res && res.ok) { renderAll(); render(); alert(`1 suara "${label}" di-reset.`); }
+    else alert((res && res.error) || "Gagal me-reset suara.");
   }
 
   function exportCsv() {
     if (typeof isAdminUnlocked === "undefined" || !isAdminUnlocked) return;
     const votersObj = (typeof appState !== "undefined" && appState.voters) ? appState.voters : {};
     const candMap = getCandidateMetaMap();
-    const entries = Object.entries(votersObj).map(([entryKey, info]) => ({ devId: (info && info.devId) || entryKey.split("#")[0], name: (info && info.name) || "-", unit: (info && info.unit) || "-", candidateId: (info && info.candidateId) || "", deviceInfo: (info && info.deviceInfo) || "-", ip: (info && info.ip) || "-", ts: Number(info && info.ts) || 0 })).sort((a, b) => b.ts - a.ts);
-    const rows = [["No", "Waktu Vote", "Nama Lengkap Pemilih", "Divisi / Unit", "Video yang Dipilih", "Perangkat / OS", "ID Perangkat", "IP Address"]];
+    const sep = ";";
+    const entries = Object.entries(votersObj).map(([entryKey, info]) => ({
+      devId: (info && info.devId) || entryKey.split("#")[0], name: (info && info.name) || "-", unit: (info && info.unit) || "-",
+      candidateId: (info && info.candidateId) || "", deviceInfo: (info && info.deviceInfo) || "-", ip: (info && info.ip) || "-", ts: Number(info && info.ts) || 0
+    })).sort((a, b) => b.ts - a.ts);
+    const rows = [["No", "Waktu Vote", "Nama Lengkap Pemilih", "Divisi / Unit", "Video yang Dipilih", "Perangkat / OS", "ID Perangkat", "IP Address"].join(sep)];
     entries.forEach((row, idx) => {
       const meta = candMap[row.candidateId] || { label: row.candidateId || "-" };
-      rows.push([idx + 1, `"${formatTime(row.ts)}"`, `"${row.name.replace(/"/g, '""')}"`, `"${row.unit.replace(/"/g, '""')}"`, `"${meta.label.replace(/"/g, '""')}"`, `"${row.deviceInfo.replace(/"/g, '""')}"`, `"${row.devId}"`, `"${row.ip}"`]);
+      rows.push([idx + 1, `"${formatTime(row.ts)}"`, `"${row.name.replace(/"/g, '""')}"`, `"${row.unit.replace(/"/g, '""')}"`, `"${meta.label.replace(/"/g, '""')}"`, `"${row.deviceInfo.replace(/"/g, '""')}"`, `"${row.devId}"`, `"${row.ip}"`].join(sep));
     });
+    const blob = new Blob(["\uFEFF" + rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodeURI("data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n")));
+    link.setAttribute("href", url);
     link.setAttribute("download", "Audit_Log_Pemilih_BCA_2026.csv");
     document.body.appendChild(link);
     link.click();
     link.remove();
+    URL.revokeObjectURL(url);
   }
 
   function bindEvents() {
